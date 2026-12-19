@@ -86,15 +86,45 @@ html[data-mode=Dark]{color-scheme:dark;background:#101c19}
 .special{padding:10px 14px;border-left:4px solid #bc802a;border-radius:6px;background:#fff1d5;color:#654111;overflow-wrap:anywhere}
 .special strong{display:block;font-size:14px}
 [data-mode=Dark] .special{background:#413520;color:#ffe4ad}
-.guide,#reviewImport{padding:20px;border-radius:18px;background:#e8efde;color:#204031;margin:16px 0}
-.guide small{color:inherit;font-weight:650}
-#stepText{font:clamp(22px,3vw,30px)/1.45 Georgia;overflow-wrap:anywhere}
-.clockform{border-block:1px solid #80998266;padding:14px 0;margin-bottom:22px}
-.clockform label{max-width:100%}.clockform .row label{width:90px}.clockform .row{align-items:end}
+#reviewImport{padding:20px;border-radius:18px;background:#e8efde;color:#204031;margin:16px 0}
 #clocks:not(:empty){position:sticky;top:0;z-index:4;background:#163f34;color:white;padding:6px 4%;max-height:32vh;overflow:auto}
 #clocks .row{padding:3px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #clocks b{font-size:21px;color:#ffda99}#clocks button{padding:7px}
 #recipeURL,#recipeCopy{width:100%;margin:6px 0}
-[data-mode=Dark] :is(.guide,#reviewImport){background:#304f42;color:#f5f8ee}
+[data-mode=Dark] :is(#reviewImport){background:#304f42;color:#f5f8ee}
 @media(max-width:680px){body:has(#clocks:not(:empty)) nav{position:static}}
 .amountFields:not([hidden]){display:contents}.amountFields[hidden],.stapleNote[hidden]{display:none}.stapleNote{align-self:center;font-size:14px}
+
+.directions{border-block:1px solid #859e8a55;margin-top:12px}
+.directions summary,.timerDeck h3{font:600 20px Georgia,serif}
+.directions ol{list-style:none;counter-reset:method;margin:0;padding:0 0 4px}
+.directions li{counter-increment:method;position:relative;padding:16px 0 16px 49px;line-height:1.65;font-size:18px;overflow-wrap:anywhere;border-top:1px solid #859e8a40}
+.directions li:before{content:counter(method);position:absolute;top:15px;left:0;background:#dcebdc;color:#234c3a;font:bold 17px/34px Georgia;text-align:center;width:34px;border-radius:50%}
+.timerDeck{margin:22px 0 26px}
+.timerDeck h3{margin:0 0 14px}
+.timerPair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:14px;margin-bottom:10px}
+.timerCard{--accent:#245944;--wash:#e3efe6;--ink:#193f30;background:var(--wash);color:var(--ink);padding:16px;border-radius:20px;min-width:0;display:grid;gap:8px;grid-template-rows:auto auto 1fr auto;box-shadow:inset 0 0 0 1px #68856e26}
+.timerCard+ .timerCard{--accent:#884820;--wash:#f9ebd5;--ink:#653919}
+[data-mode=Dark] .timerCard{--wash:#254a3d;--ink:#ebfff0;--accent:#a6e1bf}
+[data-mode=Dark] .timerCard+.timerCard{--wash:#493827;--ink:#fff4df;--accent:#ffcf90}
+.timerTop,.timerBtns,.digits{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.timerTop strong{font:600 18px Georgia}
+.timerTop span{font-size:13px;border:1px solid #91968180;border-radius:20px;padding:4px 10px}
+.timerCard input.timerName,.timerTitle{width:100%;min-width:0;background:transparent;color:inherit;border:0;border-bottom:1px solid #859e8a66;border-radius:0;padding:10px 0;min-height:44px;overflow-wrap:anywhere}
+.timerCard input::placeholder{color:inherit;opacity:.75}
+.digits{justify-content:center;font-size:28px}
+.digits label{margin:0;text-align:center;font:600 12px system-ui;width:43%}
+.timerCard .digits input,.countdown{font:500 clamp(28px,4vw,39px)/1.2 system-ui;font-variant-numeric:tabular-nums;text-align:center;letter-spacing:-1px}
+.timerCard .digits input{display:block;width:100%;padding:0;background:transparent;color:inherit;border:0;margin:0;min-width:0}
+.digits b{margin-bottom:16px}
+.countdown{align-self:center;padding:5px 0}
+.track{height:5px;border-radius:9px;background:#859e8a55;overflow:hidden;margin-bottom:8px}
+.track i{display:block;height:100%;background:var(--accent)}
+.timerCard button{background:var(--accent);color:var(--wash);font-weight:600;flex:1;border-radius:13px;padding:8px}
+.timerCard button.secondary{background:transparent;color:inherit;border:1px solid #859e8a99}
+.timerCard .launch{margin-top:8px}
+body:has(.timerDeck) #clocks{display:none}
+.timerCard:has(.track){grid-template-rows:auto auto 1fr auto auto}
+.timerCard{grid-template-columns:minmax(0,1fr)}
+.timerBtns button{padding-inline:4px}
+body:has(.timerDeck) #clocks:has(.row:nth-child(3)){display:block}

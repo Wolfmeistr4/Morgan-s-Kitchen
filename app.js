@@ -113,7 +113,7 @@ function kitchenList(){
  let items=list.filter(i=>(group(i))===g&&norm(i.name+' '+g).includes(norm(query))&&(scope==='All dates'||(scope==='Expired'?i.expiry&&i.expiry<today():scope==='Due soon'?i.expiry>=today()&&i.expiry<=offset(today(),3):!i.expiry))).sort((a,b)=>(a.expiry||'9999').localeCompare(b.expiry||'9999')||a.name.localeCompare(b.name))
  if(!items.length)return ''
  let flag=items.filter(i=>i.expiry&&i.expiry<=offset(today(),3)).length
- return `<details class="group" data-g="${j}" ${query||(scope!=='All dates')||(state.expanded?.[j]??(j!==5))?'open':''}><summary>${icon(8+j)} ${g} <span class="pill">${items.length}</span> ${flag?'<small class="warn">'+flag+' due soon or expired</small>':''}</summary>${items.map(i=>`<div class="lot stock"><div><b>${esc(i.name)}</b>${'<br>'+(i.expiry?due(i.expiry):'<small>No date</small>')}</div><div class="step">${staple(i)?(state.manual.some(x=>!x.done&&norm(x.name)===norm(i.name))?'<span class="pill">On list</span>':btn('+ Shopping list','staple:'+i.id)):i.unit==='available'?'In stock':mini('Decrease', 'less:',i,'−')+'<b>'+quantity(i.qty,i.unit)+'</b>'+mini('Increase','more:',i,'+')}</div><div>${mini('Edit','editI:',i,icon(14))}${mini('Remove','delI:',i,icon(15))}</div></div>`).join('')}</details>`
+ return `<details class="group" data-g="${j}" ${query||(scope!=='All dates')||(state.expanded?.[j]??(j!==5))?'open':''}><summary>${icon(8+j)} ${g} <span class="pill">${items.length}</span> ${flag?'<small class="warn">'+flag+' due soon or expired</small>':''}</summary>${items.map(i=>`<div class="lot stock"><div><b>${esc(i.name)}</b>${i.expiry?'<br>'+due(i.expiry):''}</div><div class="step">${staple(i)?(state.manual.some(x=>!x.done&&norm(x.name)===norm(i.name))?'<span class="pill">On list</span>':btn('+ Shopping list','staple:'+i.id)):i.unit==='available'?'In stock':mini('Decrease', 'less:',i,'−')+'<b>'+quantity(i.qty,i.unit)+'</b>'+mini('Increase','more:',i,'+')}</div><div>${mini('Edit','editI:',i,icon(14))}${mini('Remove','delI:',i,icon(15))}</div></div>`).join('')}</details>`
  }).join('')||'<p class="panel">'+(list.length?'No matches. Try another search or filter.':'Add your first ingredient.')+'</p>'
 }
 function mini(label,op,i,content){return `<button class="mini" title="${label}" aria-label="${label} ${esc(i.name)}" data-action="${op+esc(i.id)}">${content}</button>`}
@@ -190,8 +190,8 @@ let version=(await r.text()).match(/Version ([0-9.]+)/)?.[1]
 if(!r.ok||!version)throw Error()
 let reg=await navigator.serviceWorker?.getRegistration()
 if(reg)await reg.update()
-msg.textContent='Installed 1.2.4 · Published '+version
-if(version!=='1.2.4'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
+msg.textContent='Installed 1.2.5 · Published '+version
+if(version!=='1.2.5'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
 }catch{msg.textContent='Could not check the server. Try again online.'}
 }
 
@@ -205,8 +205,39 @@ function markCart(k,on){
  if(on)cart.add(k);else cart.delete(k)
  try{localStorage.setItem('mk-cart',JSON.stringify([...cart].slice(-500)))}catch{}
 }
+// Preserve individual purchases for undo, even when they share one inventory row.
+function receipts(lot){
+ if(lot.originalQty!==lot.qty)return []
+ if(Array.isArray(lot.receipts))return lot.receipts
+ if(!lot.trip)return []
+ return [{id:lot.id,name:lot.name,unit:lot.unit,qty:lot.qty,trip:lot.trip,manualItem:lot.manualItem}]
+}
 function checkedItems(){
- return [...state.inventory.filter(i=>i.trip===week&&i.originalQty===i.qty),...state.manual.filter(i=>i.done&&i.stapleTrip===week)].map(i=>({...i,received:true}))
+ const bought=state.inventory.flatMap(receipts).filter(r=>r.trip===week)
+ return [...bought,...state.manual.filter(i=>i.done&&i.stapleTrip===week)].map(i=>({...i,received:true}))
+}
+function recalcLot(lot){
+ const total=lot.receipts.reduce((q,r)=>q+canonical(r.name,r.unit,r.qty).qty/factors[lot.unit][1],lot.baseQty)
+ lot.qty=lot.originalQty=Number(total.toPrecision(15))
+}
+function restock(s,lot,quick,manual){
+ const incoming=canonical(lot.name,lot.unit,lot.qty)
+ const existing=!lot.expiry&&lot.unit!=='available'&&s.inventory.find(x=>
+  !x.expiry&&canonical(x.name,x.unit,1).key===incoming.key)
+ if(!existing){
+  if(quick)Object.assign(lot,{trip:week,originalQty:lot.qty,manualItem:manual})
+  s.inventory.push(lot)
+  return
+ }
+ const parts=receipts(existing)
+ if(!parts.length)existing.baseQty=existing.qty
+ else if(!existing.receipts)existing.baseQty=0
+ delete existing.trip
+ delete existing.manualItem
+ existing.receipts=parts
+ if(quick)parts.push({id:lot.id,name:lot.name,unit:lot.unit,qty:lot.qty,trip:week,manualItem:manual})
+ else existing.baseQty+=incoming.qty/factors[existing.unit][1]
+ recalcLot(existing)
 }
 function receive(s,i,qty,expiry,quick=false){
  const manual=!i.id.startsWith('auto:')
@@ -217,8 +248,7 @@ function receive(s,i,qty,expiry,quick=false){
  return
  }
  const lot={id:uid(),name:i.name,unit:i.unit,qty,expiry,category:s.inventory.find(x=>norm(x.name)===norm(i.name)&&groups.includes(x.category))?.category}
- if(quick)Object.assign(lot,{trip:week,originalQty:qty,manualItem:manual})
- s.inventory.push(lot)
+ restock(s,lot,quick,manual)
  if(manual){
  let m=s.manual.find(x=>x.id===i.id)
  m.qty=num(m.qty-qty)
@@ -228,10 +258,15 @@ function receive(s,i,qty,expiry,quick=false){
 function undoReceipt(s,id){
  let item=s.manual.find(x=>x.id===id&&x.done&&x.stapleTrip===week)
  if(item){delete item.done;delete item.stapleTrip;return}
- let lot=s.inventory.find(i=>i.id===id&&i.trip===week&&i.qty===i.originalQty)
+ const lot=s.inventory.find(x=>receipts(x).some(r=>r.id===id&&r.trip===week))
  if(!lot)return
- s.inventory=s.inventory.filter(i=>i.id!==id)
- if(lot.manualItem)s.manual.push({id:uid(),name:lot.name,unit:lot.unit,qty:lot.qty})
+ const purchase=receipts(lot).find(r=>r.id===id)
+ if(lot.receipts){
+  lot.receipts=lot.receipts.filter(r=>r.id!==id)
+  recalcLot(lot)
+ }
+ if(!lot.receipts||!lot.qty)s.inventory=s.inventory.filter(i=>i.id!==lot.id)
+ if(purchase.manualItem)s.manual.push({id:uid(),name:purchase.name,unit:purchase.unit,qty:purchase.qty})
 }
 async function quickBuy(box){
  let key=box.dataset.cart
@@ -452,56 +487,78 @@ async function readRecipe(button){
 }
 function stepsOf(text){
  let lines=linesOf(text)
- return lines.length===1?lines[0].split(/(?<=[.!?])\s+(?=[A-Z])/):lines.length?lines:['No instructions recorded.']
+ if(lines.length===1){
+  let numbered=lines[0].split(/\s+(?=(?:step\s+)?\d+[.):]\s+)/i)
+  lines=numbered.length>1?numbered:lines[0].split(/(?<=[.!?])\s+(?=[A-Z])/)
+ }
+ return lines.map(x=>x.replace(/^(?:step\s+)?\d+[.):]\s+/i,'').replace(/^step\s+\d+\s*[-:–.]?\s+/i,'')).filter(Boolean)
 }
 function guide(r){
- let steps=stepsOf(r.instructions)
- return `<section class="guide"><small id="stepCount">Step 1 of ${steps.length}</small>
- <p id="stepText" aria-live="polite">${esc(steps[0])}</p>
- <div class="row"><button type="button" class="secondary" id="backStep" disabled onclick="moveStep(-1)">Previous</button><button type="button" id="nextStep" onclick="moveStep(1)">${steps.length===1?'Finish & rate':'Next step'}</button></div></section>
- <details><summary>All instructions</summary><p style="white-space:pre-wrap">${esc(r.instructions)}</p></details>
- <section class="clockform" onkeydown="if(event.key==='Enter'&&event.target.tagName==='INPUT'){event.preventDefault();startTimer()}"><h3>Cooking timers</h3><label>Timer name<input id="clockName" placeholder="Simmer" maxlength="45"></label>
- <div class="row"><label>Minutes<input type="number" step="any" id="clockMin" value="5"></label><label>Seconds<input type="number" step="any" id="clockSec" value="0"></label>
- <button type="button" onclick="startTimer()">Start timer</button></div>
- <small>Keep the app open and awake for alerts. Background alarms aren’t guaranteed.</small></section>`
-}
-function moveStep(d){
- let f=$('cook'),steps=stepsOf(recipe(f.dataset.id).instructions),n=Number(f.dataset.step||0)+d
- if(n>=steps.length){f.querySelector('fieldset').scrollIntoView();return}
- f.dataset.step=n;$('stepCount').textContent='Step '+(n+1)+' of '+steps.length
- $('stepText').textContent=steps[n];$('backStep').disabled=!n;$('nextStep').textContent=n===steps.length-1?'Finish & rate':'Next step'
+ const steps=stepsOf(r.instructions)
+ return `<details class="directions" open><summary>All instructions</summary>
+ ${steps.length?'<ol>'+steps.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol>':'<p>No instructions recorded.</p>'}</details>
+ <section class="timerDeck"><h3>Cooking timers</h3><div class="timerPair">
+ ${[0,1].map(j=>`<section class="timerCard" id="slot${j}" aria-label="Timer ${j+1}" onkeydown="if(event.key==='Enter'&&event.target.tagName==='INPUT'){event.preventDefault();startTimer(${j})}">${widget(j)}</section>`).join('')}
+ </div><small>Keep the app open and awake to hear alerts.</small></section>`
 }
 let clocks=[],sound
 function saveClocks(){try{localStorage.setItem('mk-clocks',JSON.stringify(clocks))}catch{}}
-function startTimer(){
- let m=Number($('clockMin').value),s=Number($('clockSec').value)
- if(!Number.isInteger(m)||!Number.isInteger(s)||m<0||s<0||s>59||m*60+s<1||m>10080)return alert('Use whole minutes and 0–59 seconds, up to one week.')
- try{sound??=new AudioContext();sound.resume()}catch{}
- clocks.push({name:$('clockName').value.trim()||'Step '+(Number($('cook').dataset.step||0)+1),end:Date.now()+(60*m+s)*1000})
- saveClocks();drawClocks()
+function remaining(t){return t.done?0:Math.max(0,t.pause??(t.end-Date.now()))}
+function dial(ms){
+ const n=Math.ceil(ms/1000)
+ return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
 }
-function clockAction(j,stop){
- let t=clocks[j]
- if(stop)clocks.splice(j,1)
- else if(t.pause){t.end=Date.now()+t.pause;delete t.pause}
- else t.pause=Math.max(1,t.end-Date.now())
- saveClocks();drawClocks()
+function widget(j){
+ const t=clocks[j],label='Timer '+(j+1)
+ const button=(action,title,cls='')=>`<button type="button" class="${cls}" onclick="clockAction(${j},'${action}')">${title}</button>`
+ const status=!t?'Ready':t.done?'Done':t.pause?'Paused':'Running'
+ return `<div class="timerTop"><strong>${label}</strong><span role="status">${status}</span></div>
+ ${!t?`<input class="timerName" id="nameT${j}" aria-label="${label} name" placeholder="Name (optional)" maxlength="45">
+ <div class="digits">${['Min','Sec'].map((unit,i)=>`<label><input type="text" inputmode="numeric" id="${unit}${j}" aria-label="${label} ${i?'seconds':'minutes'}" maxlength="${i?2:5}" onfocus="this.select()" value="${i?'00':j?'10':'05'}">${unit}</label>`).join('<b>:</b>')}</div>
+ <button class="launch" type="button" onclick="startTimer(${j})">▶ &nbsp; Start</button>`:
+ `<div class="timerTitle">${esc(t.name)}</div><div class="countdown" id="dial${j}">${dial(remaining(t))}</div>
+ <div class="track"><i id="bar${j}" style="width:${progress(t)}%"></i></div>
+ <div class="timerBtns">${t.done?button('again','Restart'):button('toggle',t.pause?'Resume':'Pause')}${button('reset',t.done?'Dismiss':'Reset','secondary')}</div>`}`
+}
+function progress(t){return Math.min(100,remaining(t)/Math.max(1,t.duration)*100)}
+function enableAudio(){try{sound??=new AudioContext();sound.resume()}catch{}}
+function startTimer(j){
+ if(clocks[j]||j<0||j>1)return
+ const m=$('Min'+j).value.trim(),s=$('Sec'+j).value.trim(),duration=(60*Number(m)+Number(s))*1000
+ if(!/^\d*$/.test(m)||!/^\d*$/.test(s)||Number(s)>59||!duration||duration>604800000)return alert('Enter whole minutes and 0–59 seconds, up to one week.')
+ enableAudio()
+ clocks[j]={name:$('nameT'+j).value.trim()||'Timer '+(j+1),duration,end:Date.now()+duration}
+ saveClocks();drawClocks(j)
+}
+function clockAction(j,action){
+ const t=clocks[j]
+ if(!t)return
+ if(action==='reset')clocks[j]=null
+ else if(action==='again'){enableAudio();clocks[j]={name:t.name,duration:t.duration,end:Date.now()+t.duration}}
+ else if(!t.done){
+  if(t.pause){enableAudio();t.end=Date.now()+t.pause;delete t.pause}
+  else if(remaining(t)>0)t.pause=remaining(t)
+ }
+ saveClocks();drawClocks(j)
 }
 function tick(){
- let changed=false
  clocks.forEach((t,j)=>{
- let secs=Math.max(0,Math.ceil((t.pause||t.end-Date.now())/1000))
- if(!secs&&!t.done){t.done=true;changed=true
- try{for(let n=0;n<3;n++){let o=sound.createOscillator(),g=sound.createGain();g.gain.value=.12;o.frequency.value=820;o.connect(g);g.connect(sound.destination);o.start(sound.currentTime+n*.38);o.stop(sound.currentTime+n*.38+.21)}}catch{}}
- if($('time'+j))$('time'+j).textContent=secs?Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0'):'Done'
+ if(!t)return
+ const ms=remaining(t)
+ if(!ms&&!t.done){
+ t.done=true
+ try{for(let n=0;n<3;n++){let o=sound.createOscillator(),g=sound.createGain();g.gain.value=.12;o.frequency.value=820;o.connect(g);g.connect(sound.destination);o.start(sound.currentTime+n*.38);o.stop(sound.currentTime+n*.38+.21)}}catch{}
+ saveClocks();drawClocks(j)
+ }
+ if($('time'+j))$('time'+j).textContent=t.done?'Done':dial(ms)
+ if($('dial'+j))$('dial'+j).textContent=dial(ms)
+ if($('bar'+j))$('bar'+j).style.width=progress(t)+'%'
  })
- if(changed){saveClocks();drawClocks()}
 }
-function drawClocks(){
- $('clocks').innerHTML=clocks.map((t,j)=>`<div class="row"><div>${esc(t.name)} <b id="time${j}"></b></div>${t.done?'':`<button onclick="clockAction(${j},false)">${t.pause?'Resume':'Pause'}</button>`}<button onclick="clockAction(${j},true)">${t.done?'Dismiss':'Cancel'}</button></div>`).join('')
- tick()
+function drawClocks(j){
+ if($('slot'+j))$('slot'+j).innerHTML=widget(j)
+ $('clocks').innerHTML=clocks.map((t,i)=>!t?'':`<div class="row"><div>${esc(t.name)} <b id="time${i}">${t.done?'Done':dial(remaining(t))}</b></div>${t.done?'':`<button onclick="clockAction(${i},'toggle')">${t.pause?'Resume':'Pause'}</button>`}<button onclick="clockAction(${i},'reset')">${t.done?'Dismiss':'Reset'}</button></div>`).join('')
 }
-
 function render(){ $('nav').innerHTML=tabs.map((t,j)=>btn(t,'go:'+t,t===screen?'active':'').replace('>'+t,'>'+icon(j)+t)).join('');let h='';if(screen==='Dashboard'){let exp=state.inventory.filter(i=>i.expiry&&i.expiry<=offset(today(),3));h=`<h1>Today’s menu</h1><p class="muted">${new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})}</p><div class="grid">${[[state.inventory.length,'Ingredient lots'],[state.recipes.length,'Recipes'],[exp.length,'Expiring or expired'],[Object.entries(state.plan).filter(([k,v])=>k.slice(0,10)>=today()&&k.slice(0,10)<=offset(today(),6)&&recipe(v.id)&&!v.done).length,'To cook in 7 days']].map(([n,l])=>`<div class="panel"><div class="stat">${n}</div>${l}</div>`).join('')}</div><div class="panel"><h2>Today</h2>${['Breakfast','Lunch','Dinner'].map(m=>{let k=today()+' '+m,v=state.plan[k];return `<div class="row lot"><div><small>${m}</small><br><b>${esc(recipe(v?.id)?.name||(batch(v?.id)?batch(v.id).name+' · Leftover':'')||(v?.id==='skip'?'Skip':v?.id==='out'?'Eating out':'Unplanned'))}</b></div>${v?.done?'<span class="pill">✓ Done</span>':recipe(v?.id)?btn('Cook','cookplan:'+k,''):btn(batch(v?.id)?'Eat / edit':v?'Change':'+ Plan','slot:'+k)}</div>`}).join('')}<br>${btn('Plan meals','go:Meal Planner')} ${btn('Find a meal','go:Ask Morgan')} ${!state.inventory.length&&!state.recipes.length?btn('Load sample data','sample'):''}</div><div class="panel"><h2>Ingredient dates</h2>${exp.sort((a,b)=>a.expiry.localeCompare(b.expiry)).map(i=>`<div class="lot row"><div>${esc(i.name)}</div>${due(i.expiry)}</div>`).join('')||'Nothing due in the next three days.'}</div>`}
 if(screen==='My Kitchen'){
 let i=state.inventory.find(x=>x.id===editItem)||{}
@@ -517,7 +574,7 @@ if(screen==='Meal Planner')h=calendar();
 if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}<div class="amountFields">${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div><span class="stapleNote" hidden>Pantry staple · buy as needed</span></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span>${stocked(i.name)?`<form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:`<p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>`}${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
 if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings · ${'★'.repeat(i.rating)}${'☆'.repeat(5-i.rating)}</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
 if(screen==='Ask Morgan'){let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),hist=state.history.filter(h=>h.recipeId===r.id),rating=hist.length?hist.reduce((a,h)=>a+h.rating,0)/hist.length:3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel"><h2>${esc(r.name)}</h2><p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
-if(screen==='Settings'){h=`<h1>Settings</h1>${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.2.4</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div><div class="panel"><h2>Operating cost</h2>$0 in API charges. Live AI is not enabled in this release.</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
+if(screen==='Settings'){h=`<h1>Settings</h1>${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.2.5</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div><div class="panel"><h2>Operating cost</h2>$0 in API charges. Live AI is not enabled in this release.</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
 bindGroups()
 for(let f of document.querySelectorAll('form#ingredient,form#manual')){
  f.oninput=f.onchange=()=>stapleFields(f);stapleFields(f)
@@ -532,6 +589,7 @@ else if(op==='more'||op==='less')adjust(id,op==='less'?-1:1);
 else if(op==='expand'||op==='collapse')document.querySelectorAll('.group').forEach(el=>el.open=op==='expand');
 else if(op==='slot')openSlot(id);else if(op==='go')go(id);else if(op==='editI'){editItem=id;render();window.scrollTo(0,0)}else if(op==='editR'){editRecipe=id;render();window.scrollTo(0,0)}else if(op==='cook')cook(id);else if(op==='cookplan')cook(state.plan[id].id,id);else if(op==='prev'||op==='next'||op==='current'){week=op==='current'?today():offset(week,op==='prev'?-7:7);render()}else if(op==='reopen'){if(confirm('Reopen planning slot? This does not undo the recorded meal or inventory deduction.'))commit(s=>s.plan[id].done=false)}else if(op==='sample'||op==='clear'){if(confirm('Replace all current data? Export a backup first if needed.'))commit(s=>Object.assign(s,op==='sample'?sample():blank()))}else if(op==='export'){let u=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='morgans-kitchen-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}else if(op.startsWith('del')&&confirm('Remove this item?'))commit(s=>{let prop={delI:'inventory',delR:'recipes',delM:'manual'}[op];s[prop]=s[prop].filter(x=>x.id!==id);if(op==='delR')for(let k in s.plan)if(s.plan[k].id===id)delete s.plan[k]})};
 $('main').onchange=async e=>{let t=e.target;if(t.dataset.plan){let k=t.dataset.plan;commit(s=>{if(t.value)s.plan[k]={id:t.value,servings:recipe(t.value)?.servings||1};else delete s.plan[k]})}else if(t.dataset.portions){let n=Number(t.value);if(Number.isInteger(n)&&n>0)commit(s=>s.plan[t.dataset.portions].servings=n);else render()}else if(t.id==='restore'&&t.files[0]){try{let v=JSON.parse(await t.files[0].text());if(!valid(v))throw Error('Invalid or unsupported backup');if(confirm('Replace all current data with this backup?'))commit(s=>Object.assign(s,v))}catch(e){alert(e.message)}}};
-function valid(v){let str=x=>typeof x==='string',pos=x=>Number.isFinite(x)&&x>0,ingredient=i=>i&&str(i.name)&&pos(i.qty)&&units.includes(i.unit),arr=(x,f)=>Array.isArray(x)&&x.every(f);return v&&v.version===1&&arr(v.inventory,i=>ingredient(i)&&str(i.id)&&str(i.expiry))&&arr(v.equipment,i=>i&&str(i.id)&&str(i.name))&&arr(v.recipes,r=>r&&str(r.id)&&str(r.name)&&pos(r.servings)&&Number.isFinite(r.minutes)&&str(r.tags)&&arr(r.equipment,str)&&arr(r.ingredients,ingredient)&&str(r.instructions))&&arr(v.history,h=>h&&str(h.name)&&str(h.date)&&str(h.notes)&&(h.left===undefined||(Number.isInteger(h.left)&&h.left>=0&&h.left<=h.servings&&str(h.id)))&&pos(h.servings)&&Number.isInteger(h.rating)&&h.rating>=1&&h.rating<=5)&&arr(v.manual,i=>ingredient(i)&&str(i.id))&&v.plan&&typeof v.plan==='object'&&!Array.isArray(v.plan)&&Object.values(v.plan).every(p=>p&&str(p.id)&&pos(p.servings));}
+function valid(v){let str=x=>typeof x==='string',pos=x=>Number.isFinite(x)&&x>0,ingredient=i=>i&&str(i.name)&&pos(i.qty)&&units.includes(i.unit),arr=(x,f)=>Array.isArray(x)&&x.every(f);return v&&v.version===1&&arr(v.inventory,i=>ingredient(i)&&str(i.id)&&str(i.expiry)&&
+ (i.receipts===undefined||(Number.isFinite(i.baseQty)&&i.baseQty>=0&&arr(i.receipts,r=>ingredient(r)&&str(r.id)&&str(r.trip)&&canonical(r.name,r.unit,1).key===canonical(i.name,i.unit,1).key))))&&arr(v.equipment,i=>i&&str(i.id)&&str(i.name))&&arr(v.recipes,r=>r&&str(r.id)&&str(r.name)&&pos(r.servings)&&Number.isFinite(r.minutes)&&str(r.tags)&&arr(r.equipment,str)&&arr(r.ingredients,ingredient)&&str(r.instructions))&&arr(v.history,h=>h&&str(h.name)&&str(h.date)&&str(h.notes)&&(h.left===undefined||(Number.isInteger(h.left)&&h.left>=0&&h.left<=h.servings&&str(h.id)))&&pos(h.servings)&&Number.isInteger(h.rating)&&h.rating>=1&&h.rating<=5)&&arr(v.manual,i=>ingredient(i)&&str(i.id))&&v.plan&&typeof v.plan==='object'&&!Array.isArray(v.plan)&&Object.values(v.plan).every(p=>p&&str(p.id)&&pos(p.servings));}
 $('main').onsubmit=e=>{e.preventDefault();let f=e.target,d=Object.fromEntries(new FormData(f)),name=d.name?.trim();if(d.name!==undefined&&!name)return alert('Enter a name.');if(f.id==='ingredient'){let i={id:editItem||uid(),name,qty:Number(d.qty||1),unit:d.unit||'each',category:d.category,expiry:d.expiry};if(staple(i)){let oldLot=state.inventory.find(x=>x.id===editItem);i.unit=oldLot?.unit||'each';i.qty=oldLot?.qty||1;i.category='Pantry staples'}else if(i.unit==='available')i.qty=1;let old=editItem;editItem=null;commit(s=>{s.inventory=s.inventory.filter(x=>x.id!==old);s.inventory.push(i)})}else if(f.id==='recipe'){let ingredients=[...f.querySelectorAll('.part')].map(row=>{let [n,q,u]=row.querySelectorAll('input,select');return {name:n.value.trim(),qty:Number(q.value),unit:u.value}});if(!ingredients.length||ingredients.some(i=>!i.name||!(i.qty>0)))return alert('Enter ingredient names and amounts.');let r={id:editRecipe||uid(),name,servings:Number(d.servings),minutes:Number(d.minutes),tags:d.tags,equipment:readTools(f),ingredients:ingredients.map(({extra,...i})=>i),instructions:d.instructions};let old=editRecipe;editRecipe=null;commit(s=>{s.recipes=s.recipes.filter(x=>x.id!==old);s.recipes.push(r);for(let v of Object.values(s.plan))if(v.id===r.id&&!v.done&&Number.isFinite(v.multiplier)&&v.multiplier>0)v.servings=v.multiplier*r.servings})}else if(f.id==='manual')commit(s=>s.manual.push({id:uid(),name,qty:Number(d.qty||1),unit:d.unit||'each'}));else if(f.classList.contains('purchase')){let i=listRows().find(x=>x.id===f.dataset.id);if(!i)return;markCart(cartKey(i),false);commit(s=>receive(s,i,Number(d.actual),d.expiry))}else if(f.id==='cook'){let r=recipe(f.dataset.id),servings=Number(d.servings),items=needs([{recipe:r,servings}]),miss=missing([{recipe:r,servings}]);let left=Number(d.left||0);if(!Number.isInteger(left)||left<0||left>servings)return alert('Leftovers cannot exceed prepared servings.');if(miss.length&&!confirm('Some ingredients are missing. Record meal anyway and deduct only available amounts?'))return;let k=f.dataset.plan;screen='Meal History';commit(s=>{s.inventory=deduct(s.inventory,items);s.history.push({id:uid(),recipeId:r.id,name:r.name,date:today(),servings,left,rating:Number(d.rating),notes:d.notes});if(k&&s.plan[k])Object.assign(s.plan[k],{done:true,servings,multiplier:servings/r.servings})})}};
-(async()=>{try{db=await openDB();try{let saved=JSON.parse(localStorage.getItem('mk-clocks')||'[]');if(Array.isArray(saved))clocks=saved.filter(t=>t&&Number.isFinite(t.end))}catch{}drawClocks();setInterval(tick,500);state=await read()||blank();render();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(console.warn)}catch(e){$('main').textContent='Unable to open local database: '+e.message}})();
+(async()=>{try{db=await openDB();try{let saved=JSON.parse(localStorage.getItem('mk-clocks')||'[]');if(Array.isArray(saved))clocks=saved.map(t=>t&&Number.isFinite(t.end)?{...t,duration:t.duration||Math.max(1000,remaining(t))}:null)}catch{}drawClocks();setInterval(tick,500);state=await read()||blank();render();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(console.warn)}catch(e){$('main').textContent='Unable to open local database: '+e.message}})();
