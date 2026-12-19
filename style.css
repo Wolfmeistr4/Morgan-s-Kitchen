@@ -65,3 +65,35 @@ html[data-mode=Dark]{color-scheme:dark;background:#101c19}
 [data-mode=Dark] #recipe :is(input,select,textarea){background:#142a23;border-color:#547567}
 @media(min-width:621px){#recipe .part+.part label{font-size:0}#recipe .part+.part :is(input,select){margin-top:0}}
 @media(max-width:620px){.recipeMeta{grid-template-columns:1fr 1fr}.recipeMeta label:first-child{grid-column:1/-1}#recipe .part{grid-template-columns:1fr 1.6fr 44px;border-top:1px solid #879c923f;padding-top:8px}}
+.switch button[aria-pressed=false]{background:transparent;color:inherit}
+.switch button[aria-pressed=true]{background:#235843;color:white}
+[data-mode=Dark] .switch button[aria-pressed=true]{background:#dcecdf;color:#18382e}
+.cartbar,.cartbar label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0}
+.cartbar{padding:12px 2px;flex-wrap:wrap}
+.cartbar label{min-height:44px;cursor:pointer}
+.cartbar input,.grocery input{width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:#357757}
+.slip.panel{overflow:hidden;padding:0;margin:0;border-radius:14px}
+.slip .aisle{margin:0;padding:7px 14px;background:#e5eee4;color:#27513f;font:650 14px system-ui}
+.grocery{display:grid;align-items:center;grid-template-columns:22px 1fr auto;gap:12px;min-height:44px;margin:0;padding:5px 14px;cursor:pointer}
+.grocery+.grocery{border-top:1px solid #82988438}
+.grocery span{overflow-wrap:anywhere}
+.grocery b{font-variant-numeric:tabular-nums}
+.grocery input:checked~span{text-decoration:line-through;opacity:.65}
+.grocery input:checked~b{opacity:.65}
+.slip p{padding:0 16px}
+[data-mode=Dark] .slip .aisle{background:#345446;color:#e4f2de}
+#quick [hidden],#quick[hidden],#editShop[hidden],#editShop [hidden]{display:none}
+.special{padding:10px 14px;border-left:4px solid #bc802a;border-radius:6px;background:#fff1d5;color:#654111;overflow-wrap:anywhere}
+.special strong{display:block;font-size:14px}
+[data-mode=Dark] .special{background:#413520;color:#ffe4ad}
+.guide,#reviewImport{padding:20px;border-radius:18px;background:#e8efde;color:#204031;margin:16px 0}
+.guide small{color:inherit;font-weight:650}
+#stepText{font:clamp(22px,3vw,30px)/1.45 Georgia;overflow-wrap:anywhere}
+.clockform{border-block:1px solid #80998266;padding:14px 0;margin-bottom:22px}
+.clockform label{max-width:100%}.clockform .row label{width:90px}.clockform .row{align-items:end}
+#clocks:not(:empty){position:sticky;top:0;z-index:4;background:#163f34;color:white;padding:6px 4%;max-height:32vh;overflow:auto}
+#clocks .row{padding:3px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#clocks b{font-size:21px;color:#ffda99}#clocks button{padding:7px}
+#recipeURL,#recipeCopy{width:100%;margin:6px 0}
+[data-mode=Dark] :is(.guide,#reviewImport){background:#304f42;color:#f5f8ee}
+@media(max-width:680px){body:has(#clocks:not(:empty)) nav{position:static}}
