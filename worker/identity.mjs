@@ -15,7 +15,7 @@ export async function exchange(env){
  if(typeof jwt!=='string'||!jwt)throw new SignInError('Cloudflare returned an empty identity token.')
  let response
  try{response=await fetch('https://auth.openai.com/oauth/token',{
-  method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),
+  method:'POST',redirect:'manual',signal:AbortSignal.timeout(7000),
   headers:{'Content-Type':'application/json'},
   body:JSON.stringify({
    grant_type:'urn:ietf:params:oauth:grant-type:token-exchange',
@@ -25,6 +25,7 @@ export async function exchange(env){
   })
  })
  }catch(e){throw new SignInError(e?.name==='TimeoutError'?'OpenAI token exchange timed out.':'Could not reach the OpenAI token endpoint.')}
+ if(response.status>=300&&response.status<400)throw new SignInError('OpenAI token endpoint returned a redirect. Request stopped.')
  if(!response.ok){
   let body={}
   try{body=await response.json()}catch{}

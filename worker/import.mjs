@@ -92,7 +92,7 @@ export default {
  async fetch(req,env){
   if(req.method==='GET' && new URL(req.url).pathname==='/health'){
    const ready=Boolean(env.APP_ORIGIN && env.IMPORT_KEY?.length>=32)
-   return Response.json({version:'1.4.1',ready},{headers:{'Cache-Control':'no-store'}})
+   return Response.json({version:'1.4.2',ready},{headers:{'Cache-Control':'no-store'}})
   }
   const origin=req.headers.get('Origin')
   if(!origin||origin!==env.APP_ORIGIN||!['/import','/ai/status','/ai/verify','/ai/enable','/ai/disable','/ai/ask'].includes(new URL(req.url).pathname))return new Response(null,{status:403})
@@ -167,10 +167,11 @@ export class Budget {
   let data
   try{
    const res=await fetch('https://api.openai.com/v1/responses',{
-    method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
+    method:'POST',redirect:'manual',signal:AbortSignal.timeout(30000),
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body:JSON.stringify({model:'gpt-5-mini-2025-08-07',store:false,service_tier:'default',reasoning:{effort:'minimal'},instructions,input,max_output_tokens:750})
    })
+   if(res.status>=300&&res.status<400)return Response.json({...check,error:'OpenAI returned a redirect. Request stopped. Reservation held.'})
    if(res.ok)data=await res.json()
   }catch{}
   const a=data?.usage?.input_tokens,b=data?.usage?.output_tokens
