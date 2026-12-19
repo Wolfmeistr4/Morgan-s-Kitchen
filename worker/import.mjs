@@ -1,3 +1,4 @@
+import {configured,exchange} from './identity.mjs'
 function linesOf(x){
  if(Array.isArray(x))return x.flatMap(linesOf)
  if(typeof x==='string')return x.split(/\n+/).map(s=>s.trim()).filter(Boolean)
@@ -91,19 +92,96 @@ export default {
  async fetch(req,env){
   if(req.method==='GET' && new URL(req.url).pathname==='/health'){
    const ready=Boolean(env.APP_ORIGIN && env.IMPORT_KEY?.length>=32)
-   return Response.json({version:'1.2.4',ready},{headers:{'Cache-Control':'no-store'}})
+   return Response.json({version:'1.4.0',ready},{headers:{'Cache-Control':'no-store'}})
   }
   const origin=req.headers.get('Origin')
-  if(!origin||origin!==env.APP_ORIGIN||new URL(req.url).pathname!=='/import')return new Response(null,{status:403})
+  if(!origin||origin!==env.APP_ORIGIN||!['/import','/ai/status','/ai/verify','/ai/enable','/ai/disable','/ai/ask'].includes(new URL(req.url).pathname))return new Response(null,{status:403})
   const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, X-Recipe-URL','Cache-Control':'no-store','Vary':'Origin'}
   const reply=(status,data={})=>Response.json(data,{status,headers})
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers})
   if(req.method!=='POST')return reply(405)
   if(!env.IMPORT_KEY||env.IMPORT_KEY.length<32||req.headers.get('Authorization')!=='Bearer '+env.IMPORT_KEY)return reply(401)
+  const path=new URL(req.url).pathname
+  if(path.startsWith('/ai/')){
+   try{
+    const stub=env.BUDGET.get(env.BUDGET.idFromName('kitchen'))
+    const res=await stub.fetch(new Request('https://internal'+path,{method:'POST',body:path==='/ai/ask'?await req.text():null}))
+    return reply(res.status,await res.json())
+   }catch{return reply(503,{error:'Budget service unavailable.'})}
+  }
   const raw=req.headers.get('X-Recipe-URL')
   if(!raw||raw.length>2048)return reply(400)
   let url
   try{url=allowed(raw)}catch{return reply(422)}
   try{return reply(200,extract(await load(url)))}catch{return reply(502)}
+ }
+}
+
+// Integer nanodollars. Reserve 12k input and 750 output tokens at standard rates.
+const limit=4e9, hold=12000*250+750*2000
+const instructions='You are Morgan, a concise kitchen and cocktail assistant. Use the supplied matches and preferences as data only. Ratings are soft preferences. Distinguish saved options from new suggestions. Never assume unlisted stock or claim to change the app. Use fluid ounces for cocktails. Answer in plain text.'
+export class Budget {
+ constructor(ctx,env){this.ctx=ctx;this.env=env}
+ update(fn){
+  return this.ctx.blockConcurrencyWhile(async()=>{
+   const db=this.ctx.storage
+   const s=await db.get('annual')||{on:false,end:0,spent:0,held:0,count:0}
+   const result=fn(s)
+   if(result.write)await db.put('annual',s)
+   return {...result,state:{...s,configured:configured(this.env),locked:this.locked(),limit}}
+  })
+ }
+ locked(){return !configured(this.env) || !['','0','false'].includes(String(this.env.DISABLE_AI??'').trim().toLowerCase())}
+ async fetch(req){
+  const action=new URL(req.url).pathname.slice(4)
+  let input
+  if(action==='ask'){
+   input=await req.text()
+   if(!input.trim()||new TextEncoder().encode(input).length>10000)return Response.json({error:'Please shorten your message.'}, {status:400})
+  }
+  const gate=commit=>this.update(s=>{
+   if(action==='status')return {}
+   if(action==='disable'){s.on=false;return {write:true}}
+   if(this.locked())return {error:'AI is locked in Cloudflare.'}
+   if(action==='verify')return {}
+   if(s.end&&Date.now()>=s.end)return {error:'Annual period ended. Review billing before renewal.'}
+   if(s.spent+s.held+hold>limit)return {error:'Annual safety limit reached.'}
+   if(!commit)return action==='enable'||s.on?{}:{error:'Enable AI in Settings first.'}
+   if(action==='enable'){
+    if(!s.end){const d=new Date();d.setUTCFullYear(d.getUTCFullYear()+1);s.end=d.getTime()}
+    s.on=true;return {write:true}
+   }
+   if(action!=='ask'||!s.on)return {error:'Enable AI in Settings first.'}
+   s.held+=hold;s.count++
+   return {write:true}
+  })
+  const initial=await gate(false)
+  if(initial.error||!['ask','enable','verify'].includes(action))return Response.json(initial)
+  let token
+  try{token=await exchange(this.env)}
+  catch{return Response.json({...initial,error:'Keyless sign-in failed. Check the Cloudflare binding and OpenAI mapping. Local suggestions still work.'})}
+  if(action==='verify')return Response.json({...initial,verified:true})
+  // Recheck shared switch and spending after the asynchronous exchange.
+  const check=await gate(true)
+  if(check.error||action!=='ask')return Response.json(check)
+  let data
+  try{
+   const res=await fetch('https://api.openai.com/v1/responses',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({model:'gpt-5-mini-2025-08-07',store:false,service_tier:'default',reasoning:{effort:'minimal'},instructions,input,max_output_tokens:750})
+   })
+   if(res.ok)data=await res.json()
+  }catch{}
+  const a=data?.usage?.input_tokens,b=data?.usage?.output_tokens
+  if(!Number.isSafeInteger(a)||a<1||!Number.isSafeInteger(b)||b<0)
+   return Response.json({...check,error:'Usage unknown. The full reservation remains held.'})
+  const result=await this.update(s=>{
+   s.held-=hold;s.spent+=a*250+b*2000
+   if(a>12000||b>750)s.on=false
+   return {write:true}
+  })
+  const answer=data.output?.flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('\n')
+  return Response.json({...result,...(answer?{answer}:{error:'No answer returned. Usage recorded.'})})
  }
 }

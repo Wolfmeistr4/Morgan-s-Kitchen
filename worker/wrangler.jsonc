@@ -5,5 +5,28 @@
   "workers_dev": true,
   "vars": {
     "APP_ORIGIN": "https://wolfmeistr4.github.io"
-  }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BUDGET",
+        "class_name": "Budget"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "budget-v1",
+      "new_sqlite_classes": [
+        "Budget"
+      ]
+    }
+  ],
+  "oidc_tokens": [
+    {
+      "binding": "OPENAI_IDENTITY",
+      "audience": "https://api.openai.com/v1",
+      "alg": "RS256"
+    }
+  ]
 }
