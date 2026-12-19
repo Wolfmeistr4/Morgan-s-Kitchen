@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id), uid=()=>crypto.randomUUID(), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), day=d=>{let x=new Date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`}, offset=(d,n)=>{let x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return day(x)}, today=()=>day(new Date()), norm=s=>s.trim().toLowerCase(), key=(n,u)=>norm(n)+'|'+norm(u), num=n=>Math.round(n*1000)/1000;
 const blank=()=>({version:1,inventory:[],equipment:[],recipes:[],plan:{},history:[],manual:[],purchased:{}});let state=blank(),db,screen='Dashboard',week=today(),editItem=null,editRecipe=null, busy=false;
 const units=['each','g','kg','oz','lb','ml','l','tsp','tbsp','cup','gal','available'];const factors={g:['mass',1],kg:['mass',1000],oz:['mass',28.3495],lb:['mass',453.592],ml:['volume',1],l:['volume',1000],tsp:['volume',4.92892159375],tbsp:['volume',14.78676478125],cup:['volume',236.5882365],gal:['volume',3785.411784],each:['count',1],available:['availability',1]};
-function canonical(n,u,q){let [dim,f]=factors[u]||[u,1];return {key:key(n,dim),qty:q*f,dim,f}}function amount(n,u,inventory=state.inventory){let c=canonical(n,u,1);if(inventory.some(i=>norm(i.name)===norm(n)&&i.unit==='available'&&i.qty>0&&(!i.expiry||i.expiry>=today())))return Infinity;return inventory.filter(i=>canonical(i.name,i.unit,1).key===c.key&&(!i.expiry||i.expiry>=today())).reduce((a,i)=>a+canonical(i.name,i.unit,i.qty).qty,0)/c.f}
+function canonical(n,u,q){let [dim,f]=factors[u]||[u,1];return {key:key(n,dim),qty:q*f,dim,f}}function amount(n,u,inventory=state.inventory){if(stocked(n,inventory))return Infinity;let c=canonical(n,u,1);if(inventory.some(i=>norm(i.name)===norm(n)&&i.unit==='available'&&i.qty>0&&(!i.expiry||i.expiry>=today())))return Infinity;return inventory.filter(i=>canonical(i.name,i.unit,1).key===c.key&&(!i.expiry||i.expiry>=today())).reduce((a,i)=>a+canonical(i.name,i.unit,i.qty).qty,0)/c.f}
 function needs(entries){let m={};for(let {recipe:r,servings:s} of entries){if(!r)continue;for(let i of r.ingredients){let c=canonical(i.name,i.unit,i.qty*s/r.servings);if(!m[c.key])m[c.key]={name:i.name,unit:i.unit,qty:0};m[c.key].qty+=c.qty/canonical(i.name,m[c.key].unit,1).f;}}return Object.values(m)}
 function missing(entries){return needs(entries).map(i=>({...i,qty:Math.ceil(Math.max(0,i.qty-amount(i.name,i.unit)-1e-9)*1000)/1000})).filter(i=>i.qty>0)}
 function deduct(inv,items){for(let i of items){if(amount(i.name,i.unit,inv)===Infinity)continue;let c=canonical(i.name,i.unit,i.qty),left=c.qty;for(let lot of inv.filter(x=>canonical(x.name,x.unit,1).key===c.key&&(!x.expiry||x.expiry>=today())).sort((a,b)=>(a.expiry||'9999').localeCompare(b.expiry||'9999'))){let f=canonical(lot.name,lot.unit,1).f,take=Math.min(left,lot.qty*f);lot.qty=Math.round((lot.qty-take/f)*1e9)/1e9;left-=take;}}return inv.filter(i=>i.qty>0)}
@@ -14,6 +14,21 @@ function group(i){
 if(groups.includes(i.category))return i.category;
 let n=norm(i.name);
 return groups[i.unit==='available'||/oil|salt|vinegar|sugar|flour|spice|paprika|sauce|honey|cumin|cinnamon/.test(n)?5:/eggs?|milk|butter|cheese|yogurt|cream/.test(n)?2:/chicken|pork|fish|shrimp|turkey|salmon|beef/.test(n)?1:/rice|bread|oats|pasta|noodles/.test(n)?3:/spinach|broccoli|onion|garlic|lettuce|apple|tomato|carrot|potato|banana|lemon|lime|avocado|pepper/.test(n)?0:4]}
+function staple(i){return group(i)==='Pantry staples'}
+function stocked(name,inv=state.inventory){return inv.some(i=>norm(i.name)===norm(name)&&staple(i))}
+function stapleFields(f){
+ let el=f.elements
+ let yes=f.id==='manual'?stocked(el.namedItem('name').value):staple({name:el.namedItem('name').value,unit:el.unit.value,category:el.category.value})
+ f.querySelector('.amountFields').hidden=yes
+ el.qty.disabled=yes
+ el.unit.disabled=yes
+ f.querySelector('.stapleNote').hidden=!yes
+}
+function stapleAdd(id){
+ const i=state.inventory.find(x=>x.id===id)
+ if(!i||!staple(i)||state.manual.some(x=>!x.done&&norm(x.name)===norm(i.name)))return
+ commit(s=>s.manual.push({id:uid(),name:i.name,qty:1,unit:'each'}))
+}
 const meals=['Breakfast','Lunch','Dinner'];
 const fmt=(d,options={month:'short',day:'numeric'})=>new Date(d+'T12:00:00').toLocaleDateString('en-US',options);
 function due(d){
@@ -98,7 +113,7 @@ function kitchenList(){
  let items=list.filter(i=>(group(i))===g&&norm(i.name+' '+g).includes(norm(query))&&(scope==='All dates'||(scope==='Expired'?i.expiry&&i.expiry<today():scope==='Due soon'?i.expiry>=today()&&i.expiry<=offset(today(),3):!i.expiry))).sort((a,b)=>(a.expiry||'9999').localeCompare(b.expiry||'9999')||a.name.localeCompare(b.name))
  if(!items.length)return ''
  let flag=items.filter(i=>i.expiry&&i.expiry<=offset(today(),3)).length
- return `<details class="group" data-g="${j}" ${query||(scope!=='All dates')||(state.expanded?.[j]??(j!==5))?'open':''}><summary>${icon(8+j)} ${g} <span class="pill">${items.length}</span> ${flag?'<small class="warn">'+flag+' due soon or expired</small>':''}</summary>${items.map(i=>`<div class="lot stock"><div><b>${esc(i.name)}</b>${'<br>'+(i.expiry?due(i.expiry):'<small>No date</small>')}</div><div class="step">${i.unit==='available'?'In stock':mini('Decrease', 'less:',i,'−')+'<b>'+quantity(i.qty,i.unit)+'</b>'+mini('Increase','more:',i,'+')}</div><div>${mini('Edit','editI:',i,icon(14))}${mini('Remove','delI:',i,icon(15))}</div></div>`).join('')}</details>`
+ return `<details class="group" data-g="${j}" ${query||(scope!=='All dates')||(state.expanded?.[j]??(j!==5))?'open':''}><summary>${icon(8+j)} ${g} <span class="pill">${items.length}</span> ${flag?'<small class="warn">'+flag+' due soon or expired</small>':''}</summary>${items.map(i=>`<div class="lot stock"><div><b>${esc(i.name)}</b>${'<br>'+(i.expiry?due(i.expiry):'<small>No date</small>')}</div><div class="step">${staple(i)?(state.manual.some(x=>!x.done&&norm(x.name)===norm(i.name))?'<span class="pill">On list</span>':btn('+ Shopping list','staple:'+i.id)):i.unit==='available'?'In stock':mini('Decrease', 'less:',i,'−')+'<b>'+quantity(i.qty,i.unit)+'</b>'+mini('Increase','more:',i,'+')}</div><div>${mini('Edit','editI:',i,icon(14))}${mini('Remove','delI:',i,icon(15))}</div></div>`).join('')}</details>`
  }).join('')||'<p class="panel">'+(list.length?'No matches. Try another search or filter.':'Add your first ingredient.')+'</p>'
 }
 function mini(label,op,i,content){return `<button class="mini" title="${label}" aria-label="${label} ${esc(i.name)}" data-action="${op+esc(i.id)}">${content}</button>`}
@@ -175,8 +190,8 @@ let version=(await r.text()).match(/Version ([0-9.]+)/)?.[1]
 if(!r.ok||!version)throw Error()
 let reg=await navigator.serviceWorker?.getRegistration()
 if(reg)await reg.update()
-msg.textContent='Installed 1.2.0 · Published '+version
-if(version!=='1.2.0'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
+msg.textContent='Installed 1.2.4 · Published '+version
+if(version!=='1.2.4'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
 }catch{msg.textContent='Could not check the server. Try again online.'}
 }
 
@@ -191,10 +206,16 @@ function markCart(k,on){
  try{localStorage.setItem('mk-cart',JSON.stringify([...cart].slice(-500)))}catch{}
 }
 function checkedItems(){
- return state.inventory.filter(i=>i.trip===week&&i.originalQty===i.qty).map(i=>({...i,received:true}))
+ return [...state.inventory.filter(i=>i.trip===week&&i.originalQty===i.qty),...state.manual.filter(i=>i.done&&i.stapleTrip===week)].map(i=>({...i,received:true}))
 }
 function receive(s,i,qty,expiry,quick=false){
  const manual=!i.id.startsWith('auto:')
+ if(manual&&stocked(i.name,s.inventory)){
+ s.manual=s.manual.filter(x=>!x.stapleTrip||x.stapleTrip>=offset(today(),-30))
+ let item=s.manual.find(x=>x.id===i.id)
+ if(quick){item.done=true;item.stapleTrip=week}else s.manual=s.manual.filter(x=>x.id!==i.id)
+ return
+ }
  const lot={id:uid(),name:i.name,unit:i.unit,qty,expiry,category:s.inventory.find(x=>norm(x.name)===norm(i.name)&&groups.includes(x.category))?.category}
  if(quick)Object.assign(lot,{trip:week,originalQty:qty,manualItem:manual})
  s.inventory.push(lot)
@@ -205,6 +226,8 @@ function receive(s,i,qty,expiry,quick=false){
  }
 }
 function undoReceipt(s,id){
+ let item=s.manual.find(x=>x.id===id&&x.done&&x.stapleTrip===week)
+ if(item){delete item.done;delete item.stapleTrip;return}
  let lot=s.inventory.find(i=>i.id===id&&i.trip===week&&i.qty===i.originalQty)
  if(!lot)return
  s.inventory=s.inventory.filter(i=>i.id!==id)
@@ -231,10 +254,10 @@ function shopPage(edit){
  <label><input type="checkbox" id="hideCart" ${hideCart?'checked':''} onchange="hideCart=this.checked;refreshCart()">Hide checked</label></div>
  <div class="panel slip">${rows.map(i=>{
  let checked=i.received,key=checked?i.id:cartKey(i)
- return i.heading+`<label class="grocery"><input type="checkbox" data-cart="${esc(key)}" ${checked?'checked':''} onchange="quickBuy(this)"><span>${esc(i.name)}${!checked&&cart.has(key)?' (previously checked)':''}</span><b>${quantity(i.qty,i.unit)}</b></label>`
+ return i.heading+`<label class="grocery"><input type="checkbox" data-cart="${esc(key)}" ${checked?'checked':''} onchange="quickBuy(this)"><span>${esc(i.name)}${!checked&&cart.has(key)?' (previously checked)':''}</span><b>${stocked(i.name)?'Staple':quantity(i.qty,i.unit)}</b></label>`
  }).join('')||'<p>Nothing to buy.</p>'}</div>
  <p id="complete" hidden>Everything is stocked.</p>
- <p class="muted">Check to stock the listed amount immediately. Uncheck to undo. For a different amount, use Edit &amp; restock before checking.</p></section>
+ <p class="muted">Check to stock the listed amount immediately. Staples simply check off. Uncheck to undo. For a different amount, use Edit &amp; restock before checking.</p></section>
  <section id="editShop" ${compact?'hidden':''}>${edit}</section>`
 }
 function shopMode(quick){
@@ -259,23 +282,59 @@ function refreshCart(){
  document.querySelectorAll('[data-badge]').forEach(b=>b.hidden=!cart.has(b.dataset.badge))
 }
 
+function importerSettings(){
+ return `<section class="panel"><h2>Recipe importer</h2>
+ <p>Use your private Worker for supported sites. Only the recipe address without query parameters is sent with your key. These settings stay on this device and are excluded from backups.</p>
+ <label>Worker address<input id="workerHost" type="url" placeholder="https://your-worker.example.workers.dev" value="${esc(localStorage.getItem('mk-host')||'')}"></label>
+ <label>Import key<input id="workerKey" type="password" autocomplete="off" placeholder="${localStorage.getItem('mk-key')?'Saved · leave blank to keep':'Enter your private key'}"></label>
+ <button onclick="configureImport(false)">Save connection</button> <button onclick="configureImport(true)">Disconnect</button>
+ <p role="status" id="connectionStatus"></p></section>`
+}
+function configureImport(clear){
+ const status=$('connectionStatus'),host=$('workerHost'),key=$('workerKey')
+ if(clear){
+  for(const k of ['mk-host','mk-key'])localStorage.removeItem(k)
+  host.value=key.value=key.placeholder=''
+  status.textContent='Disconnected.';return
+ }
+ const value=host.value.trim().toLowerCase().replace(/\/$/,'')
+ if(!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(value)){status.textContent='Enter the HTTPS workers.dev address without a path.';return}
+ const token=key.value.trim()||(value===localStorage.getItem('mk-host')&&localStorage.getItem('mk-key'))
+ if(!token||!/^\S{32,128}$/.test(token)){status.textContent='Enter a new 32–128 character import key for this address.';return}
+ localStorage.setItem('mk-host',value);localStorage.setItem('mk-key',token)
+ key.value='';key.placeholder='Saved · leave blank to keep'
+ status.textContent='Saved. Preview a link in My Recipes to test.'
+}
+async function onlineRecipe(address){
+ const host=localStorage.getItem('mk-host'),token=localStorage.getItem('mk-key')
+ if(!host||!token)throw Error('Set up the recipe importer in Settings or paste the recipe.')
+ address.search=''
+ const response=await fetch(host+'/import',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'X-Recipe-URL':address.href},credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)})
+ if(!response.ok)throw Error(({401:'Check your import key in Settings.',422:'This site is not supported yet.',429:'Please wait and try again.'})[response.status]||'The site could not be read.')
+ const r=await response.json()
+ if(!r?.recipeIngredient?.length||!r?.recipeInstructions?.length)throw Error('No recipe found.')
+ return r
+}
 function importUI(){
 return `<details class="panel"><summary>Import from a website</summary>
 <p>Try a recipe link. If the site blocks access, copy the recipe into the box below, including its Ingredients and Instructions headings.</p>
 <label>Recipe URL<input id="recipeURL" type="url" placeholder="https://…"></label>
 <label>Or paste the recipe<textarea id="recipeCopy" placeholder="Recipe title&#10;Serves 4&#10;Ingredients&#10;1 cup rice&#10;Instructions&#10;1. …"></textarea></label>
-<button onclick="readRecipe(this)">Preview in editor</button><p role="status" id="importMsg"></p></details>`
+<label>Or open a saved HTML page<input type="file" id="pageFile" accept=".html,.htm,text/html"></label><small>Pasted text takes priority, then a saved page, then the URL. Set up live imports in Settings. Two sample links also have offline adaptations.</small><br><button onclick="readRecipe(this)">Preview in editor</button><p role="status" id="importMsg"></p></details>`
 }
 function parseLine(raw){
- let text=raw.trim().replace(/^[•*-]\s*/,'').replace(/[½¼¾⅓⅔⅛⅜⅝⅞]/g,c=>' '+['1/2','1/4','3/4','1/3','2/3','1/8','3/8','5/8','7/8']['½¼¾⅓⅔⅛⅜⅝⅞'.indexOf(c)]).trim()
+ let text=raw.replace(/[⁄∕]/g,'/').replace(/(\d)\s*\/\s*(\d)/g,'$1/$2').replace(/\s*\([^()]*\$[^()]*\)\s*$/,'').trim().replace(/^[•*-]\s*/,'').replace(/[½¼¾⅓⅔⅛⅜⅝⅞]/g,c=>' '+['1/2','1/4','3/4','1/3','2/3','1/8','3/8','5/8','7/8']['½¼¾⅓⅔⅛⅜⅝⅞'.indexOf(c)]).trim()
  let m=text.match(/^(?:(\d+)[ -]+)?(\d+)\/(\d+)\s*(.*)$/)
  let qty,name
  if(m){qty=Number(m[1]||0)+Number(m[2])/Number(m[3]);name=m[4]}
  else{m=text.match(/^(\d*\.?\d+)\s*(.*)$/);qty=m?Number(m[1]):0;name=m?m[2]:text}
+ name=name.replace(/^\(\d+(?:\.\d+)?\s*(?:g|kg|ml|oz)\)\s+/i,'')
  let word=name.split(/\s+/)[0].toLowerCase().replace(/\.$/,'')
  let map={cups:'cup',tablespoon:'tbsp',tablespoons:'tbsp',tbsps:'tbsp',teaspoon:'tsp',teaspoons:'tsp',tsps:'tsp',pounds:'lb',pound:'lb',lbs:'lb',ounce:'oz',ounces:'oz',gram:'g',grams:'g',kilogram:'kg',kilograms:'kg',milliliters:'ml',liters:'l',liter:'l',gallon:'gal',gallons:'gal'}
  let unit=Object.hasOwn(map,word)?map[word]:units.includes(word)?word:''
- if(unit)name=name.slice(name.split(/\s+/)[0].length).trim()
+ if(unit)name=name.slice(name.split(/\s+/)[0].length).trim().replace(/^\s*\/\s*[\d.]+\s*(?:lb|oz|tbsp|tsp|cups?|g|ml)\b\s*/i,'')
+ if(unit)name=name.replace(/^\(\d+(?:\.\d+)?\s*(?:g|kg|ml|oz\.?|ounces?)(?:\s*\/\s*\d*(?:g|ml))?\)\s*/i,'')
+ if(/^(?:plus\b|[-–—]|to\s+\d|\d+\s*(?:ounce|oz|lb)|(?:fl\.?\s*oz|fluid ounces?|quarts?|pints?|qt|pt)\b)/i.test(name))return {name:raw,qty:'',unit:'each'}
  if(!name||!Number.isFinite(qty)||qty<=0||/^[-–(]|^to \d/.test(name))return {name:raw,qty:'',unit:'each'}
  return {name,qty:num(qty),unit:unit||'each'}
 }
@@ -291,15 +350,63 @@ function webData(html){
  while(nodes.length){
  let n=nodes.pop()
  if(!n||typeof n!=='object')continue
- if([n['@type']].flat().includes('Recipe')&&n.recipeIngredient&&n.recipeInstructions)return n
+ if([n['@type']].flat().some(t=>/(^|[/#])Recipe$/i.test(String(t)))&&n.recipeIngredient&&n.recipeInstructions)return n
  for(let child of Object.values(n))if(child&&typeof child==='object')nodes.push(child)
  }}
  throw Error('No readable recipe found. Paste the recipe text instead.')
 }
+function cleanAddress(input){
+ const u=new URL(input.replaceAll('\\','').trim())
+ if(u.username||u.password||u.port||u.protocol!=='https:')throw Error('Use an HTTPS recipe link.')
+ for(let k of [...u.searchParams.keys()])if(/^(utm_|gad_|gclid$|gbraid$|fbclid$)/i.test(k))u.searchParams.delete(k)
+ u.hash=''
+ return u
+}
+function included(u){
+ const key=u.hostname.replace(/^www\./,'')+u.pathname.replace(/\/$/,'')
+ if(key==='delish.com/cooking/recipe-ideas/a54465/easy-chicken-quesadilla-recipe')return {
+ source:'Delish',name:'Chicken quesadillas',recipeYield:4,totalTime:'PT40M',recipeCategory:'Dinner',tool:['Skillet'],
+ recipeIngredient:['6 tbsp vegetable oil','2 bell peppers','0.5 onion','0.5 tsp kosher salt','1 lb chicken breast','0.5 tsp chili powder','0.5 tsp cumin','0.5 tsp oregano','4 flour tortillas','2 cups Monterey Jack cheese','2 cups cheddar cheese','1 avocado','2 scallions'],
+ recipeInstructions:['Slice peppers, onion, avocado and scallions. Cut chicken into strips on a separate board. Grate the cheeses.','Soften peppers and onion in a tablespoon of oil for about five minutes, then set aside. Season to taste.','Use another tablespoon of oil to sauté chicken with the spices and salt until fully cooked, about eight minutes. Empty the pan.','For each tortilla, warm a tablespoon of oil. Layer cheese, chicken, vegetables, avocado and scallions over one half. Fold and toast both sides until crisp and melted.','Cut into wedges. Add sour cream if desired.']}
+ if(key==='joyfoodsunshine.com/the-most-amazing-chocolate-chip-cookies')return {
+ source:'JoyFoodSunshine',name:'Chocolate chip cookies',recipeYield:36,totalTime:'PT30M',recipeCategory:'Dessert',tool:['Mixer','Baking sheet'],
+ recipeIngredient:['1 cup salted butter','1 cup granulated sugar','1 cup light brown sugar','2 tsp vanilla extract','2 eggs','3 cups all-purpose flour','1 tsp baking soda','0.5 tsp baking powder','1 tsp sea salt','2 cups semisweet chocolate chips'],
+ recipeInstructions:['Heat oven to 375°F (190°C). Prepare three trays with baking parchment.','Whisk the flour with both leaveners and salt.','Beat softened butter with the sugars, using packed brown sugar. After about a minute, beat in eggs and vanilla until fluffy.','Work in the flour mixture briefly, then fold in chocolate chips.','Divide into 36 roughly two-tablespoon portions. Leave room between them on the trays.','Bake for 8–10 minutes, just until the edges begin to color.','Allow five minutes on the trays before moving to a rack.']}
+}
 function copiedData(text){
- let lines=linesOf(text),a=lines.findIndex(l=>/^ingredients\b/i.test(l)),b=lines.findIndex((l,j)=>j>a&&/^(instructions|directions|method|preparation)\b/i.test(l))
- if(a<0||b<0)throw Error('Include Ingredients and Instructions on separate lines.')
- return {name:a?lines[0]:'',recipeYield:text.match(/(?:serves|servings|yield)\s*:?\s*(\d+)/i)?.[1],recipeIngredient:lines.slice(a+1,b),recipeInstructions:lines.slice(b+1)}
+ let lines=linesOf(text.replaceAll('\u00a0',' ')).map(l=>l.replace(/^[#•▢☐✓*▪▣□◻\s]+/,'').trim()).filter(Boolean)
+ let a=-1,b=-1
+ for(let j=0;j<lines.length;j++){
+ if(/^(ingredients(?: list)?|you will need|what you(?:'|’)ll need)\s*:?$/i.test(lines[j]))a=j
+ if(a>=0&&/^(instructions|directions|method|preparation|steps|how to make it)\s*:?$/i.test(lines[j])){b=j;break}
+ }
+ if(a<0||b<0)throw Error('Paste the recipe card with its ingredient and direction headings on separate lines.')
+ let tail=lines.slice(b+1),end=tail.findIndex(l=>/^(see how we calculate|notes|nutrition|readers also read|i made it|recipe notes|rate it|email me|did you|last step:|more recipes|related recipes|leave a|recipe tips|storage tips|tried this|save this recipe|print recipe|share this|made this|comments|tips and variations|tips & tricks)\b/i.test(l)||/^last step:$/i.test(l))
+ let meta=lines.slice(0,b).join(' ')
+ let time=meta.match(/\btotal(?: time)?\s*:?\s*(?:(\d+)\s*h(?:ours?|rs?)?\b\s*(?:and\s*)?)?(?:(\d+)\s*m(?:in(?:ute)?s?)?\b)?/ig)?.filter(x=>/\d/.test(x)).pop()||''
+ let h=time.match(/(\d+)\s*h/i),m=time.match(/(\d+)\s*m/i)
+ let range='(\\d+(?:\\s*(?:to|[-–—])\\s*\\d+)?)'
+ let y=meta.match(new RegExp('(?:serves|servings|yields?|makes)\\s*:?\\s*'+range,'i'))?.[1]||meta.match(new RegExp(range+'\\s+servings?\\b','i'))?.[1]
+ let ingredients=lines.slice(a+1,b)
+ let nut=ingredients.findIndex(l=>/^nutrition information/i.test(l))
+ if(nut>=0){
+ let finish=ingredients.findIndex((l,i)=>i>nut&&/^powered by/i.test(l))
+ if(finish>=0)ingredients.splice(nut,finish-nut+1)
+ }
+ let extras=ingredients.findIndex(l=>/^(video|add to google favorites|cook mode|topping combinations:)\b/i.test(l)||/^topping combinations:$/i.test(l))
+ if(extras>=0)ingredients=ingredients.slice(0,extras)
+ ingredients=ingredients.filter(l=>!/^((US Customary|Cups|Metric|[123]x)\s*)+$/i.test(l)&&! /^(optional toppings|for serving|for the .+ variation)$/i.test(l)&&!/^servings?\s*:?\s*\d|^image:|^iframe|^[-* ]+$|:$/i.test(l))
+ let stepLines=tail.slice(0,end<0?undefined:end).filter(l=>!/^step\s*\d+$|^image\b|^iframe|^photo:|^\*|\| Sally/i.test(l))
+ return {name:a&&lines[0].length<110?lines[0]:'',recipeYield:y,totalTime:h||m?'PT'+(h?.[1]||0)+'H'+(m?.[1]||0)+'M':'',recipeIngredient:ingredients,recipeInstructions:stepLines}
+}
+function readPage(html){
+ try{return webData(html)}catch{
+ let plain=html.replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi,'').replace(/<\/?(?:li|h[1-6]|br|p|div|tr)\b[^>]*>/gi,'\n').replace(/<[^>]+>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&frac12;/gi,'½')
+ let data=copiedData(plain)
+ let title=html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]
+ if(title)data.name=title.replace(/<[^>]+>/g,'').trim()
+ return data
+ }
 }
 async function readRecipe(button){
  let msg=$('importMsg'),f=$('recipe'),copy=$('recipeCopy').value.trim(),url=$('recipeURL').value.trim()
@@ -308,19 +415,26 @@ async function readRecipe(button){
  try{
  let r
  if(copy)r=copiedData(copy)
+ else if($('pageFile').files.length)r=readPage(await $('pageFile').files[0].text())
  else{
- if(!/^https:\/\//i.test(url))throw Error('Enter an HTTPS link or paste a recipe.')
- let response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)})
- if(!response.ok)throw Error('Website unavailable. Paste the recipe text instead.')
- r=webData(await response.text())
+ let address=cleanAddress(url)
+ try{
+ r=await onlineRecipe(address)
+ r.source='';r.live=address.hostname
+ }catch(err){
+ r=included(address)
+ const reason=err instanceof TypeError||err.name==='TimeoutError'?'Connection unavailable.':err.message
+ if(!r)throw Error(reason+' Try pasting the recipe card or opening saved HTML.')
+ r.reason=reason
  }
- if(!f.isConnected)return
+ }
+  if(!f.isConnected)return
  let raw=linesOf(r.recipeIngredient),instructions=linesOf(r.recipeInstructions)
  if(!raw.length||!instructions.length)throw Error('Check that the ingredients and directions are included.')
  let time=String(r.totalTime||'').match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/i)
  let el=f.elements
  el.namedItem("name").value=String(r.name||'')
- el.servings.value=String(r.recipeYield||'').match(/\d+/)?.[0]||''
+ el.servings.value=/\d\s*(?:to|[-–—])\s*\d/i.test(String(r.recipeYield))?'':String(r.recipeYield||'').match(/\d+/)?.[0]||''
  el.minutes.value=time?60*Number(time[1]||0)+Number(time[2]||0):''
  el.tags.value=String(r.recipeCategory||'')
  el.instructions.value=instructions.join('\n')
@@ -330,6 +444,7 @@ async function readRecipe(button){
  f.closest('details').open=true
  $('reviewImport').hidden=false
  $('originalLines').textContent=raw.join('\n')
+ $('draftSource').textContent=r.live?'Live import · '+r.live+' · ':r.source?(r.reason||'')+' Included adaptation from '+r.source+' · not a live download. ':'';$('parseReport').textContent=raw.length+' ingredient lines · '+instructions.length+' steps. '+(el.servings.value?'':'Check yield '+(r.recipeYield||'')+'. ')+(el.minutes.value?'':'Enter total minutes. ')+raw.filter(x=>!parseLine(x).qty).length+' amounts need review.'
  msg.textContent='Draft ready. Nothing saved yet.'
  f.scrollIntoView({block:'start'})
  }catch(e){msg.textContent=e instanceof TypeError||e.name==='TimeoutError'?'Could not read this site directly. Paste the recipe text instead.':e.message}
@@ -391,22 +506,26 @@ function render(){ $('nav').innerHTML=tabs.map((t,j)=>btn(t,'go:'+t,t===screen?'
 if(screen==='My Kitchen'){
 let i=state.inventory.find(x=>x.id===editItem)||{}
 h=`<h1>My Kitchen</h1>`
-h+=`<details class='add' ${editItem?'open':''}><summary>${editItem?'Edit ingredient':'+ Add ingredient'}</summary>${form('ingredient',`<h2>${editItem?'Edit':'Add'} ingredient</h2><p class="hint">For 3 apples, enter Apples and 3. Leave Count selected. Choose In stock for staples you don’t measure.</p><div class="grid">${field('name','Ingredient',i.name,'text','required')}${field('qty','Quantity',i.qty??1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices(i.unit)}</select></div><label>Category<select name='category'>${opts(['Automatic',...groups],i.category||'Automatic')}</select></label>${field('expiry','Expiration (optional)',i.expiry,'date')}</div>`)}</details>`
+h+=`<details class='add' ${editItem?'open':''}><summary>${editItem?'Edit ingredient':'+ Add ingredient'}</summary>${form('ingredient',`<h2>${editItem?'Edit':'Add'} ingredient</h2><p class="hint">For 3 apples, enter Apples and 3. Leave Count selected. Pantry staples are always on hand. Change category to track amounts.</p><div class="grid">${field('name','Ingredient',i.name,'text','required')}<label>Category<select name='category'>${opts(['Automatic',...groups],i.category||'Automatic')}</select></label><div class="amountFields">${field('qty','Quantity',i.qty??1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices(i.unit)}</select></div></div><span class="stapleNote" hidden>Always on hand · no quantity needed</span>${field('expiry','Expiration (optional)',i.expiry,'date')}</div>`)}</details>`
 h+=`<div class="filters"><input type="search" aria-label="Search inventory" placeholder="Search ${'ingredients'} or categories" value="${esc(query)}" oninput="query=this.value;refreshList()">${'<select aria-label="Expiration filter" onchange="scope=this.value;refreshList()">'+opts(['All dates','Due soon','Expired','No date'],scope)+'</select>'}</div><div class="row">${btn('Expand all','expand')}${btn('Collapse all','collapse')}</div><div id="stockList">${kitchenList()}</div>`
 }
-if(screen==='My Recipes'){let r=recipe(editRecipe)||{};h=`<h1>My Recipes</h1>${editRecipe?'':importUI()}<details class="add" ${editRecipe||!state.recipes.length?'open':''}><summary>${editRecipe?'Edit recipe':'+ New recipe'}</summary>${form('recipe',`<div id="reviewImport" hidden><b>Review before saving</b><p>Check yield, time, units and amounts. Enter any missing values. Match names to your pantry.</p><details><summary>Original ingredients</summary><p style="white-space:pre-wrap" id="originalLines"></p></details></div><div class="recipeMeta"><label>Recipe name<input name="name" required value="${esc(r.name)}" placeholder="Beef stew"></label><label>Yield<input name="servings" type="number" min="1" required value="${r.servings??1}"></label><label>Minutes<input name="minutes" type="number" min="0" required value="${r.minutes??20}"></label><label>Tags / categories<input name="tags" value="${esc(r.tags)}" placeholder="Soup, dinner"></label></div>
+if(screen==='My Recipes'){let r=recipe(editRecipe)||{};h=`<h1>My Recipes</h1>${editRecipe?'':importUI()}<details class="add" ${editRecipe||!state.recipes.length?'open':''}><summary>${editRecipe?'Edit recipe':'+ New recipe'}</summary>${form('recipe',`<div id="reviewImport" hidden><p id="parseReport"></p><span id="draftSource"></span><b>Review before saving</b><p>Check yield, time, units and amounts. Enter any missing values. Match names to your pantry.</p><details><summary>Original ingredients</summary><p style="white-space:pre-wrap" id="originalLines"></p></details></div><div class="recipeMeta"><label>Recipe name<input name="name" required value="${esc(r.name)}" placeholder="Beef stew"></label><label>Yield<input name="servings" type="number" min="1" required value="${r.servings??1}"></label><label>Minutes<input name="minutes" type="number" min="0" required value="${r.minutes??20}"></label><label>Tags / categories<input name="tags" value="${esc(r.tags)}" placeholder="Soup, dinner"></label></div>
 <h3>Equipment <small>Optional</small></h3><p class="hint">List any special tools this recipe needs. Ask Morgan highlights them when you browse.</p><datalist id="kitchenTools">${[...new Set(state.recipes.flatMap(x=>x.equipment))].map(t=>`<option value="${esc(t)}"></option>`).join('')}</datalist>
 <div id="toolRows">${(r.equipment?.length?r.equipment:['']).map(toolRow).join('')}</div><button type="button" class="secondary" onclick="$('toolRows').insertAdjacentHTML('beforeend',toolRow());$('toolRows').lastElementChild.firstElementChild.focus()">+ Add equipment</button>
 <h3>Ingredients</h3><p class="hint">Enter quantities for the full recipe. Yield is the number of servings it makes.</p><datalist id="pantryNames">${state.inventory.map(i=>`<option value="${esc(i.name)}"></option>`).join('')}</datalist><div id="parts">${(r.ingredients?.length?r.ingredients:[{}]).map(ingredientRow).join('')}</div><button type="button" class="secondary" onclick="$('parts').insertAdjacentHTML('beforeend',ingredientRow())">+ Add ingredient</button><label for="directions"><h3>Instructions</h3></label><small>Use one line per cooking step.</small><textarea id="directions" name="instructions" required>${esc(r.instructions)}</textarea>`)}</details><input type="search" class="search" aria-label="Search recipes" placeholder="Search by name, ingredient or tag" oninput="filterCards(this.value)"><div class="books">${state.recipes.map(r=>`<div class="panel book" data-match="${esc(norm([r.name,r.tags,...r.ingredients.map(i=>i.name)].join(' ')))}"><small>${esc(r.tags||'Recipe')}</small><h2>${esc(r.name)}</h2><p>${r.minutes} min · ${r.servings} serving${r.servings===1?'':'s'} · ${starsFor(r)}</p><details><summary>Ingredients and instructions</summary><p>${r.equipment.length?'Equipment · '+esc(r.equipment.join(' • ')):''}</p><ul>${r.ingredients.map(i=>`<li>${esc(i.name)}: ${quantity(i.qty,i.unit)}</li>`).join('')}</ul><p style="white-space:pre-wrap">${esc(r.instructions)}</p></details><p>${btn('Cook / scale','cook:'+r.id,'') } ${btn('Edit','editR:'+r.id)} ${btn('Remove','delR:'+r.id,'danger')}</p></div>`).join('')}</div><p id='noResults' hidden>No recipes match that search.</p>`}
 if(screen==='Meal Planner')h=calendar();
-if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span><p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
+if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}<div class="amountFields">${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div><span class="stapleNote" hidden>Pantry staple · buy as needed</span></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span>${stocked(i.name)?`<form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:`<p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>`}${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
 if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings · ${'★'.repeat(i.rating)}${'☆'.repeat(5-i.rating)}</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
 if(screen==='Ask Morgan'){let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),hist=state.history.filter(h=>h.recipeId===r.id),rating=hist.length?hist.reduce((a,h)=>a+h.rating,0)/hist.length:3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel"><h2>${esc(r.name)}</h2><p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
-if(screen==='Settings'){h=`<h1>Settings</h1><section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.2.0</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div><div class="panel"><h2>Operating cost</h2>$0 in API charges. Live AI is not enabled in this release.</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
-bindGroups()}
+if(screen==='Settings'){h=`<h1>Settings</h1>${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.2.4</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div><div class="panel"><h2>Operating cost</h2>$0 in API charges. Live AI is not enabled in this release.</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
+bindGroups()
+for(let f of document.querySelectorAll('form#ingredient,form#manual')){
+ f.oninput=f.onchange=()=>stapleFields(f);stapleFields(f)
+}
+}
 function cook(id,k){let r=recipe(id);if(!r)return;let s=k?state.plan[k].servings:r.servings;$('main').innerHTML=`<h1>${esc(r.name)}</h1>${form('cook',`<label>Batch size<select name="servings">${batchOptions(r,s)}</select></label><details open><summary>Ingredients &amp; equipment</summary><div id="scaled"></div><p>${esc(r.equipment.join(' · '))}</p></details>${guide(r)}<label>Servings saved as leftovers<input name="left" type="number" value="0" min="0" step="1" required></label><fieldset><legend>How did you like it?</legend><div class="stars">${[1,2,3,4,5].map(n=>`<label><input type="radio" required name="rating" value="${n}" aria-label="${n} of 5 stars"><span aria-hidden="true">★</span></label>`).join('')}</div><output id="score">Tap a star to rate</output></fieldset><label>Cooking notes</label><textarea name="notes"></textarea><p>Confirming deducts available ingredients and records this meal. Check quantities before confirming.</p>`,'Record cooked meal')} ${btn('Cancel','go:My Recipes')}`;let f=$('cook');f.onchange=e=>{if(e.target.name==='rating')document.querySelectorAll('.stars label').forEach((l,j)=>l.classList.toggle('lit',j<Number(e.target.value)));if(e.target.name==='rating')$('score').textContent=e.target.value+' of 5 stars'};f.dataset.id=id;f.dataset.plan=k||'';let update=()=>{$('scaled').innerHTML='<h2>Scaled ingredients</h2>'+needs([{recipe:r,servings:Number(f.elements.servings.value)}]).map(i=>`<p>${esc(i.name)} · ${quantity(i.qty,i.unit)}</p>`).join('')};f.elements.servings.onchange=f.elements.servings.oninput=update;update()}
 function sample(){let s=blank();s.inventory=[['Eggs',6,'each',7],['Spinach',100,'g',2],['Rice',500,'g',30],['Chicken breast',200,'g',3],['Olive oil',1,'available',null]].map(([name,qty,unit,n])=>({id:uid(),name,qty,unit,expiry:n===null?'':offset(today(),n)}));s.recipes=[{id:uid(),name:'Spinach omelet',servings:1,minutes:15,tags:'Breakfast',equipment:['Skillet'],ingredients:[{name:'Eggs',qty:2,unit:'each'},{name:'Spinach',qty:50,unit:'g'},{name:'Olive oil',qty:1,unit:'tsp'}],instructions:'Wash spinach. Beat eggs. Sauté spinach in oil, add eggs and cook until set.'},{id:uid(),name:'Chicken rice bowl',servings:2,minutes:30,tags:'Dinner',equipment:['Skillet','Saucepan'],ingredients:[{name:'Chicken breast',qty:400,unit:'g'},{name:'Rice',qty:150,unit:'g'},{name:'Broccoli',qty:200,unit:'g'}],instructions:'Cook rice. Cook chicken to 165°F / 74°C. Steam broccoli and serve together.'}];s.plan[today()+' Breakfast']={id:s.recipes[0].id,servings:1};s.plan[today()+' Dinner']={id:s.recipes[1].id,servings:2,multiplier:1};return s}
-$('nav').onclick=$('main').onclick=e=>{let a=e.target.closest('[data-action]')?.dataset.action;if(!a)return;let [op,...rest]=a.split(':'),id=rest.join(':');if(op==='ready'||op==='allideas'){readyOnly=op==='ready';render()}
+$('nav').onclick=$('main').onclick=e=>{let a=e.target.closest('[data-action]')?.dataset.action;if(!a)return;let [op,...rest]=a.split(':'),id=rest.join(':');if(op==='staple')stapleAdd(id);else if(op==='ready'||op==='allideas'){readyOnly=op==='ready';render()}
 else if(op==='check')checkVersion()
 else if(op==='use'||op==='discard'){if(confirm(op==='use'?'Use one leftover serving?':'Discard one leftover serving?'))commit(s=>useOne(s,id))}
 else if(op==='more'||op==='less')adjust(id,op==='less'?-1:1);
@@ -414,5 +533,5 @@ else if(op==='expand'||op==='collapse')document.querySelectorAll('.group').forEa
 else if(op==='slot')openSlot(id);else if(op==='go')go(id);else if(op==='editI'){editItem=id;render();window.scrollTo(0,0)}else if(op==='editR'){editRecipe=id;render();window.scrollTo(0,0)}else if(op==='cook')cook(id);else if(op==='cookplan')cook(state.plan[id].id,id);else if(op==='prev'||op==='next'||op==='current'){week=op==='current'?today():offset(week,op==='prev'?-7:7);render()}else if(op==='reopen'){if(confirm('Reopen planning slot? This does not undo the recorded meal or inventory deduction.'))commit(s=>s.plan[id].done=false)}else if(op==='sample'||op==='clear'){if(confirm('Replace all current data? Export a backup first if needed.'))commit(s=>Object.assign(s,op==='sample'?sample():blank()))}else if(op==='export'){let u=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='morgans-kitchen-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}else if(op.startsWith('del')&&confirm('Remove this item?'))commit(s=>{let prop={delI:'inventory',delR:'recipes',delM:'manual'}[op];s[prop]=s[prop].filter(x=>x.id!==id);if(op==='delR')for(let k in s.plan)if(s.plan[k].id===id)delete s.plan[k]})};
 $('main').onchange=async e=>{let t=e.target;if(t.dataset.plan){let k=t.dataset.plan;commit(s=>{if(t.value)s.plan[k]={id:t.value,servings:recipe(t.value)?.servings||1};else delete s.plan[k]})}else if(t.dataset.portions){let n=Number(t.value);if(Number.isInteger(n)&&n>0)commit(s=>s.plan[t.dataset.portions].servings=n);else render()}else if(t.id==='restore'&&t.files[0]){try{let v=JSON.parse(await t.files[0].text());if(!valid(v))throw Error('Invalid or unsupported backup');if(confirm('Replace all current data with this backup?'))commit(s=>Object.assign(s,v))}catch(e){alert(e.message)}}};
 function valid(v){let str=x=>typeof x==='string',pos=x=>Number.isFinite(x)&&x>0,ingredient=i=>i&&str(i.name)&&pos(i.qty)&&units.includes(i.unit),arr=(x,f)=>Array.isArray(x)&&x.every(f);return v&&v.version===1&&arr(v.inventory,i=>ingredient(i)&&str(i.id)&&str(i.expiry))&&arr(v.equipment,i=>i&&str(i.id)&&str(i.name))&&arr(v.recipes,r=>r&&str(r.id)&&str(r.name)&&pos(r.servings)&&Number.isFinite(r.minutes)&&str(r.tags)&&arr(r.equipment,str)&&arr(r.ingredients,ingredient)&&str(r.instructions))&&arr(v.history,h=>h&&str(h.name)&&str(h.date)&&str(h.notes)&&(h.left===undefined||(Number.isInteger(h.left)&&h.left>=0&&h.left<=h.servings&&str(h.id)))&&pos(h.servings)&&Number.isInteger(h.rating)&&h.rating>=1&&h.rating<=5)&&arr(v.manual,i=>ingredient(i)&&str(i.id))&&v.plan&&typeof v.plan==='object'&&!Array.isArray(v.plan)&&Object.values(v.plan).every(p=>p&&str(p.id)&&pos(p.servings));}
-$('main').onsubmit=e=>{e.preventDefault();let f=e.target,d=Object.fromEntries(new FormData(f)),name=d.name?.trim();if(d.name!==undefined&&!name)return alert('Enter a name.');if(f.id==='ingredient'){let i={id:editItem||uid(),name,qty:Number(d.qty),unit:d.unit,category:d.category,expiry:d.expiry};if(i.unit==='available')i.qty=1;let old=editItem;editItem=null;commit(s=>{s.inventory=s.inventory.filter(x=>x.id!==old);s.inventory.push(i)})}else if(f.id==='recipe'){let ingredients=[...f.querySelectorAll('.part')].map(row=>{let [n,q,u]=row.querySelectorAll('input,select');return {name:n.value.trim(),qty:Number(q.value),unit:u.value}});if(!ingredients.length||ingredients.some(i=>!i.name||!(i.qty>0)))return alert('Enter ingredient names and amounts.');let r={id:editRecipe||uid(),name,servings:Number(d.servings),minutes:Number(d.minutes),tags:d.tags,equipment:readTools(f),ingredients:ingredients.map(({extra,...i})=>i),instructions:d.instructions};let old=editRecipe;editRecipe=null;commit(s=>{s.recipes=s.recipes.filter(x=>x.id!==old);s.recipes.push(r);for(let v of Object.values(s.plan))if(v.id===r.id&&!v.done&&Number.isFinite(v.multiplier)&&v.multiplier>0)v.servings=v.multiplier*r.servings})}else if(f.id==='manual')commit(s=>s.manual.push({id:uid(),name,qty:Number(d.qty),unit:d.unit}));else if(f.classList.contains('purchase')){let i=listRows().find(x=>x.id===f.dataset.id);if(!i)return;markCart(cartKey(i),false);commit(s=>receive(s,i,Number(d.actual),d.expiry))}else if(f.id==='cook'){let r=recipe(f.dataset.id),servings=Number(d.servings),items=needs([{recipe:r,servings}]),miss=missing([{recipe:r,servings}]);let left=Number(d.left||0);if(!Number.isInteger(left)||left<0||left>servings)return alert('Leftovers cannot exceed prepared servings.');if(miss.length&&!confirm('Some ingredients are missing. Record meal anyway and deduct only available amounts?'))return;let k=f.dataset.plan;screen='Meal History';commit(s=>{s.inventory=deduct(s.inventory,items);s.history.push({id:uid(),recipeId:r.id,name:r.name,date:today(),servings,left,rating:Number(d.rating),notes:d.notes});if(k&&s.plan[k])Object.assign(s.plan[k],{done:true,servings,multiplier:servings/r.servings})})}};
+$('main').onsubmit=e=>{e.preventDefault();let f=e.target,d=Object.fromEntries(new FormData(f)),name=d.name?.trim();if(d.name!==undefined&&!name)return alert('Enter a name.');if(f.id==='ingredient'){let i={id:editItem||uid(),name,qty:Number(d.qty||1),unit:d.unit||'each',category:d.category,expiry:d.expiry};if(staple(i)){let oldLot=state.inventory.find(x=>x.id===editItem);i.unit=oldLot?.unit||'each';i.qty=oldLot?.qty||1;i.category='Pantry staples'}else if(i.unit==='available')i.qty=1;let old=editItem;editItem=null;commit(s=>{s.inventory=s.inventory.filter(x=>x.id!==old);s.inventory.push(i)})}else if(f.id==='recipe'){let ingredients=[...f.querySelectorAll('.part')].map(row=>{let [n,q,u]=row.querySelectorAll('input,select');return {name:n.value.trim(),qty:Number(q.value),unit:u.value}});if(!ingredients.length||ingredients.some(i=>!i.name||!(i.qty>0)))return alert('Enter ingredient names and amounts.');let r={id:editRecipe||uid(),name,servings:Number(d.servings),minutes:Number(d.minutes),tags:d.tags,equipment:readTools(f),ingredients:ingredients.map(({extra,...i})=>i),instructions:d.instructions};let old=editRecipe;editRecipe=null;commit(s=>{s.recipes=s.recipes.filter(x=>x.id!==old);s.recipes.push(r);for(let v of Object.values(s.plan))if(v.id===r.id&&!v.done&&Number.isFinite(v.multiplier)&&v.multiplier>0)v.servings=v.multiplier*r.servings})}else if(f.id==='manual')commit(s=>s.manual.push({id:uid(),name,qty:Number(d.qty||1),unit:d.unit||'each'}));else if(f.classList.contains('purchase')){let i=listRows().find(x=>x.id===f.dataset.id);if(!i)return;markCart(cartKey(i),false);commit(s=>receive(s,i,Number(d.actual),d.expiry))}else if(f.id==='cook'){let r=recipe(f.dataset.id),servings=Number(d.servings),items=needs([{recipe:r,servings}]),miss=missing([{recipe:r,servings}]);let left=Number(d.left||0);if(!Number.isInteger(left)||left<0||left>servings)return alert('Leftovers cannot exceed prepared servings.');if(miss.length&&!confirm('Some ingredients are missing. Record meal anyway and deduct only available amounts?'))return;let k=f.dataset.plan;screen='Meal History';commit(s=>{s.inventory=deduct(s.inventory,items);s.history.push({id:uid(),recipeId:r.id,name:r.name,date:today(),servings,left,rating:Number(d.rating),notes:d.notes});if(k&&s.plan[k])Object.assign(s.plan[k],{done:true,servings,multiplier:servings/r.servings})})}};
 (async()=>{try{db=await openDB();try{let saved=JSON.parse(localStorage.getItem('mk-clocks')||'[]');if(Array.isArray(saved))clocks=saved.filter(t=>t&&Number.isFinite(t.end))}catch{}drawClocks();setInterval(tick,500);state=await read()||blank();render();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(console.warn)}catch(e){$('main').textContent='Unable to open local database: '+e.message}})();

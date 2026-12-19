@@ -97,3 +97,4 @@ html[data-mode=Dark]{color-scheme:dark;background:#101c19}
 #recipeURL,#recipeCopy{width:100%;margin:6px 0}
 [data-mode=Dark] :is(.guide,#reviewImport){background:#304f42;color:#f5f8ee}
 @media(max-width:680px){body:has(#clocks:not(:empty)) nav{position:static}}
+.amountFields:not([hidden]){display:contents}.amountFields[hidden],.stapleNote[hidden]{display:none}.stapleNote{align-self:center;font-size:14px}
