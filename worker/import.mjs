@@ -1,4 +1,4 @@
-import {configured,exchange} from './identity.mjs'
+import {configured,exchange,signInMessage} from './identity.mjs'
 function linesOf(x){
  if(Array.isArray(x))return x.flatMap(linesOf)
  if(typeof x==='string')return x.split(/\n+/).map(s=>s.trim()).filter(Boolean)
@@ -92,7 +92,7 @@ export default {
  async fetch(req,env){
   if(req.method==='GET' && new URL(req.url).pathname==='/health'){
    const ready=Boolean(env.APP_ORIGIN && env.IMPORT_KEY?.length>=32)
-   return Response.json({version:'1.4.0',ready},{headers:{'Cache-Control':'no-store'}})
+   return Response.json({version:'1.4.1',ready},{headers:{'Cache-Control':'no-store'}})
   }
   const origin=req.headers.get('Origin')
   if(!origin||origin!==env.APP_ORIGIN||!['/import','/ai/status','/ai/verify','/ai/enable','/ai/disable','/ai/ask'].includes(new URL(req.url).pathname))return new Response(null,{status:403})
@@ -159,7 +159,7 @@ export class Budget {
   if(initial.error||!['ask','enable','verify'].includes(action))return Response.json(initial)
   let token
   try{token=await exchange(this.env)}
-  catch{return Response.json({...initial,error:'Keyless sign-in failed. Check the Cloudflare binding and OpenAI mapping. Local suggestions still work.'})}
+  catch(e){return Response.json({...initial,error:signInMessage(e)})}
   if(action==='verify')return Response.json({...initial,verified:true})
   // Recheck shared switch and spending after the asynchronous exchange.
   const check=await gate(true)
