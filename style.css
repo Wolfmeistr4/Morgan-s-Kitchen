@@ -47,3 +47,21 @@ html[data-mode=Dark]{color-scheme:dark;background:#101c19}
 [data-mode=Dark] .stars label.lit{color:#ffcc71}
 [data-mode=Dark] .warn{color:#ffbe88}
 [data-mode=Dark] :is(.lot,.weekrow,.book details,nav){border-color:#40594c}
+.add:has(#recipe){padding:0 clamp(14px,3vw,28px)}
+.add[open]:has(#recipe){background:white;color:#203e33}
+#recipe.panel{margin:0;padding:0 0 22px;border:0;box-shadow:none;border-radius:0}
+.recipeMeta{display:grid;grid-template-columns:minmax(0,1fr) 105px 105px;gap:14px}
+.recipeMeta label:last-child{grid-column:1/-1}
+#recipe label,.hint{font-size:14px;line-height:1.4;margin:0;min-width:0}
+#recipe h3{font:22px Georgia,serif;margin:22px 0 12px;padding-top:18px;border-top:1px solid #879c923f}
+#recipe input,#recipe select,#recipe textarea{font-size:16px;min-width:0;border-radius:12px}
+#recipe .recipeMeta input,#recipe .part :is(input,select){margin-top:6px;height:46px}
+#recipe .part,.toolrow{display:grid;grid-template-columns:minmax(0,1fr) 90px minmax(148px,26%) 44px;align-items:end;gap:10px;margin-top:10px}
+.toolrow{grid-template-columns:minmax(0,1fr) 44px;align-items:center}
+#recipe .mini{margin:0}
+#recipe textarea{min-height:144px;line-height:1.55}
+#recipe>button:last-child{min-width:128px}
+[data-mode=Dark] .add[open]:has(#recipe){background:#20352e;color:#f4f6ed}
+[data-mode=Dark] #recipe :is(input,select,textarea){background:#142a23;border-color:#547567}
+@media(min-width:621px){#recipe .part+.part label{font-size:0}#recipe .part+.part :is(input,select){margin-top:0}}
+@media(max-width:620px){.recipeMeta{grid-template-columns:1fr 1fr}.recipeMeta label:first-child{grid-column:1/-1}#recipe .part{grid-template-columns:1fr 1.6fr 44px;border-top:1px solid #879c923f;padding-top:8px}}
