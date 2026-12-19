@@ -1,0 +1,3 @@
+PASS: plan, scaling, shopping subtraction, restock calculation, deduction, staples, unit conversion, expiration
+JavaScript syntax checks: passed (app.js, sw.js).
+Browser end-to-end attempt: blocked by environment administrator (localhost navigation). IndexedDB persistence, backup/restore, offline service worker, physical iPad installation and UI interactions remain unverified.
