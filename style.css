@@ -162,3 +162,18 @@ body:has(.timerDeck) #clocks:has(.row:nth-child(3)){display:block}
 .availability.almost{background:#f3c329}
 .availability.swap{background:#388eea}
 .drinkTitle small{line-height:1.6}
+
+#mixEditor{width:min(650px,94vw);max-height:88vh;max-height:88dvh;overflow:auto;border:none;border-radius:20px;padding:clamp(14px,3vw,26px);color:inherit;background:#fffef9}
+#mixEditor::backdrop{background:#09261ec2}
+[data-mode=Dark] #mixEditor{background:#20362f;color:#f4f5ed}
+#mixEditor h2{font:26px Georgia;margin:0}
+#mixEditor label{margin:15px 0 6px;font-size:14px}
+#mixEditor :is(input,select,textarea){display:block;width:100%;min-width:0;margin:5px 0;font-size:16px}
+#mixEditor .pourLine{display:grid;grid-template-columns:minmax(0,1fr) 92px 94px 44px;gap:8px;align-items:end}
+#mixEditor .pourLine label{margin:0;min-width:0}
+#mixEditor .pourLine button{margin-bottom:5px;font-size:21px;padding:4px}
+#mixEditor #pourLines{margin-bottom:8px}
+#mixEditor button[type=submit]{width:100%}
+#mixError{color:#a74728}
+[data-mode=Dark] #mixError{color:#ffb899}
+@media(max-width:530px){#mixEditor .pourLine{grid-template-columns:1fr 1fr 44px;border-top:1px solid #80998266;padding:8px 0}#mixEditor .pourLine label:first-child{grid-column:1/-1}}
