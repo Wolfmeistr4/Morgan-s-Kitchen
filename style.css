@@ -128,3 +128,28 @@ body:has(.timerDeck) #clocks{display:none}
 .timerCard{grid-template-columns:minmax(0,1fr)}
 .timerBtns button{padding-inline:4px}
 body:has(.timerDeck) #clocks:has(.row:nth-child(3)){display:block}
+
+/* My Bar */
+.bottles,.barTabs,.barStars{display:flex;flex-wrap:wrap;gap:7px}
+.bottles{margin-top:14px}
+.bottles label{display:flex;align-items:center;gap:8px;border-radius:14px;min-height:44px;border:1px solid #83938355;padding:8px 12px;margin:0}
+.bottles label:has(:checked),.barTabs button[aria-pressed=true]{background:#275543;color:#fff5dc}
+.bottles input{width:20px;height:20px;min-height:0;accent-color:#aa722c}
+.barBanner{padding:22px;border-radius:20px;background:linear-gradient(120deg,#133a32,#285649);color:#fff7e2;margin:12px 0 18px}
+.barBanner h2{font:26px Georgia;color:#f8d18f;margin:0}
+.barBanner button{background:#ffedcc;color:#19392c;text-align:left;font-weight:650;margin:2px 6px 4px 0}
+.barBanner small,.drinkTitle small{display:block;font:14px system-ui;color:inherit;margin-top:5px}
+.barSearch,.drink textarea,.drink input{width:100%;margin:6px 0}
+.barTabs{margin:10px 0 16px}
+.panel.drink{padding:12px 16px;margin:9px 0}
+.drinkTitle{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;background:transparent;color:inherit;font:21px Georgia;padding:4px;gap:8px}
+.gold,.barStars button{color:#965807}
+.gold{font:16px system-ui;flex-shrink:0}
+.barStars{gap:0}
+.barStars button{font-size:27px;padding:4px;background:transparent;min-width:44px}
+.barStars button:last-child{font-size:15px}
+[data-mode=Dark] :is(.gold,.barStars button){color:#ffda99}
+.drink li{margin-bottom:8px}
+.drink strong{color:#a55229}
+[data-mode=Dark] .drink strong{color:#ffc39d}
+#cabinet{scroll-margin-top:110px}
