@@ -92,7 +92,7 @@ export default {
  async fetch(req,env){
   if(req.method==='GET' && new URL(req.url).pathname==='/health'){
    const ready=Boolean(env.APP_ORIGIN && env.IMPORT_KEY?.length>=32)
-   return Response.json({version:'1.4.2',ready},{headers:{'Cache-Control':'no-store'}})
+   return Response.json({version:'1.4.3',ready},{headers:{'Cache-Control':'no-store'}})
   }
   const origin=req.headers.get('Origin')
   if(!origin||origin!==env.APP_ORIGIN||!['/import','/ai/status','/ai/verify','/ai/enable','/ai/disable','/ai/ask'].includes(new URL(req.url).pathname))return new Response(null,{status:403})
@@ -164,6 +164,7 @@ export class Budget {
   // Recheck shared switch and spending after the asynchronous exchange.
   const check=await gate(true)
   if(check.error||action!=='ask')return Response.json(check)
+  const uncertain=reason=>Response.json({...check,error:reason+' Usage unconfirmed. $0.00450 remains reserved.'})
   let data
   try{
    const res=await fetch('https://api.openai.com/v1/responses',{
@@ -171,12 +172,28 @@ export class Budget {
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body:JSON.stringify({model:'gpt-5-mini-2025-08-07',store:false,service_tier:'default',reasoning:{effort:'minimal'},instructions,input,max_output_tokens:750})
    })
-   if(res.status>=300&&res.status<400)return Response.json({...check,error:'OpenAI returned a redirect. Request stopped. Reservation held.'})
-   if(res.ok)data=await res.json()
-  }catch{}
+   if(res.status>=300&&res.status<400)return uncertain('Redirect blocked.')
+   try{data=await res.json()}catch{
+    return uncertain('HTTP '+res.status+' · Unreadable response.')
+   }
+   if(!res.ok){
+    const code=data?.error?.code
+    const hint=({
+     400:'Check request parameters.',401:'Authentication rejected.',403:'Access denied. Check project and Responses permissions.',
+     404:'Check model availability and access.',422:'Request validation failed.',
+     429:['insufficient_quota','credit_balance_exhausted','billing_hard_limit_reached'].includes(code)?'Check project billing and credits.':'Check rate limits and quota.'
+    })[res.status]||'Model request failed.'
+    const reason='OpenAI HTTP '+res.status+' · '+hint
+    if([400,401,403,404,422,429].includes(res.status)&&typeof data?.error?.message==='string'&&!data.usage&&!data.output&&!data.id){
+     const released=await this.update(s=>{s.held-=hold;return {write:true}})
+     return Response.json({...released,error:reason+' This request’s reservation was released.'})
+    }
+    return uncertain(reason)
+   }
+  }catch(e){return uncertain(e?.name==='TimeoutError'?'Model request timed out.':'Model connection failed.')}
   const a=data?.usage?.input_tokens,b=data?.usage?.output_tokens
   if(!Number.isSafeInteger(a)||a<1||!Number.isSafeInteger(b)||b<0)
-   return Response.json({...check,error:'Usage unknown. The full reservation remains held.'})
+   return uncertain('Model response missing token counts.')
   const result=await this.update(s=>{
    s.held-=hold;s.spent+=a*250+b*2000
    if(a>12000||b>750)s.on=false

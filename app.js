@@ -191,8 +191,8 @@ let version=(await r.text()).match(/Version ([0-9.]+)/)?.[1]
 if(!r.ok||!version)throw Error()
 let reg=await navigator.serviceWorker?.getRegistration()
 if(reg)await reg.update()
-msg.textContent='Installed 1.4.0 · Published '+version
-if(version!=='1.4.0'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
+msg.textContent='Installed 1.4.3 · Published '+version
+if(version!=='1.4.3'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
 }catch{msg.textContent='Could not check the server. Try again online.'}
 }
 
@@ -1039,12 +1039,21 @@ const aiOn=()=>{try{return localStorage.getItem('mk-ai')==='on'}catch{return fal
 function aiSettings(){
  return `<section class="panel"><h2>AI & annual cost</h2>
  <div id="annual" aria-live="polite">Checking budget…</div>
- <div class="row"><button onclick="controlAI('enable')">Enable AI</button>
- <button class="danger" onclick="controlAI('disable')">Disable AI</button>
+ <div class="row"><button id="aiEnable" onclick="controlAI('enable')">Enable AI</button>
+ <button id="aiDisable" class="danger" onclick="controlAI('disable')">Disable AI</button>
  <button class="secondary" onclick="controlAI('status')">Refresh</button></div>
  <button class="secondary" onclick="controlAI('verify')">Check keyless sign-in</button>
  <p id="aiNotice"  role="status"></p>
  <small>Only Send to Morgan uses credits. Disabling stops new requests. Offline, it stops this device only. Reconnect and tap Disable AI again for all devices.</small></section>`
+}
+function aiButtons(status){
+ for(const [id,active,label,selected] of [['aiEnable',status==='On','Enable AI','✓ AI enabled'],['aiDisable',status==='Off'||status==='Off on this device','Disable AI','✓ AI off']]){
+  const button=$(id)
+  if(!button)continue
+  button.textContent=active?selected:label
+  button.setAttribute?.('aria-pressed',String(active))
+  button.disabled=active&&(id==='aiEnable'||status==='Off')
+ }
 }
 function drawCost(s){
  const el=$('annual')
@@ -1052,9 +1061,10 @@ function drawCost(s){
  const money=n=>'$'+(n/1e9).toFixed(5)
  const used=s.spent+s.held
  const status=s.configured===false?'Keyless setup incomplete':s.locked?'Locked by server':s.end&&Date.now()>=s.end?'Period ended':used+4500000>s.limit?'Limit reached':!s.on?'Off':aiOn()?'On':'Off on this device'
- el.innerHTML=`<strong>${status} · ${s.count} requests</strong>
- <p>${money(s.spent)} estimated usage · ${money(s.held)} reserved</p>
- <progress style="width:100%;accent-color:#70ab87" max="5000000000" value="${used}" aria-label="Annual budget used"></progress>
+ aiButtons(status)
+ el.innerHTML=`<strong>AI · ${status} · ${s.count} requests</strong>
+ <p>${money(s.spent)} estimated usage</p><p>${money(s.held)} reserved · pending or unknown, separate from usage</p>
+ <progress style="width:100%;accent-color:#70ab87" max="5000000000" value="${s.spent}" aria-label="Estimated annual usage"></progress>
  <p>${money(Math.max(0,s.limit-used))} available before the $4 stop · $5 annual budget</p>
  <p>${s.end?'Ends '+new Date(s.end).toLocaleString():'Starts when first enabled'} · No automatic renewal</p>
  <small>App estimates only. Pending or unconfirmed requests keep their reservation.</small>`
@@ -1073,6 +1083,7 @@ async function controlAI(action){
  if(action==='disable'){localStorage.removeItem('mk-ai');aiTurn=null}
  const rev=++aiRevision
  const notice=$('aiNotice')
+ aiButtons(action==='disable'?'Off on this device':'Pending')
  notice.textContent='Connecting…'
  try{
   const data=await aiCall(action)
@@ -1080,7 +1091,7 @@ async function controlAI(action){
   if(action==='enable'&&!data.error&&data.state.on)localStorage.setItem('mk-ai','on')
   if(!data.state.on)localStorage.removeItem('mk-ai')
   drawCost(data.state)
-  notice.textContent=data.error||(data.verified?'Keyless sign-in verified. No model request sent.':'')
+  notice.textContent=data.error||(data.verified?'Keyless sign-in verified. No model request sent.':action==='enable'?'AI enabled. No model request sent.':action==='disable'?'AI disabled.':'')
  }catch(e){
   if(rev!==aiRevision)return
   if($('annual'))$('annual').textContent='Tracker unavailable · Server status unknown'
@@ -1151,7 +1162,7 @@ if(screen==='Meal Planner')h=calendar();
 if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}<div class="amountFields">${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div><span class="stapleNote" hidden>Buy as needed · no quantity</span></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span>${(i.bottle||stocked(i.name))?`<form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:`<p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>`}${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
 if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings · ${'★'.repeat(i.rating)}${'☆'.repeat(5-i.rating)}</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
 if(screen==='Ask Morgan'){let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),hist=state.history.filter(h=>h.recipeId===r.id),rating=hist.length?hist.reduce((a,h)=>a+h.rating,0)/hist.length:3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${aiPanel()}${ideaPanel()}${tasteSettings()}${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel"><h2>${esc(r.name)}</h2><p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
-if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.4.0</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
+if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.4.3</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
 if(screen==='Settings')controlAI('status')
 bindGroups()
 for(let f of document.querySelectorAll('form#ingredient,form#manual')){
