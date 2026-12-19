@@ -153,3 +153,12 @@ body:has(.timerDeck) #clocks:has(.row:nth-child(3)){display:block}
 .drink strong{color:#a55229}
 [data-mode=Dark] .drink strong{color:#ffc39d}
 #cabinet{scroll-margin-top:110px}
+.barChoices{display:flex;flex-wrap:wrap;gap:12px}
+.barChoices label{flex:1 1 115px;font-size:14px}
+.barChoices label:first-child{flex-grow:2;flex-basis:170px}
+.barChoices select{display:block;width:100%;margin-top:5px;font-size:16px}
+.availability{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:middle;margin:0 6px 2px 0;background:#939c9d;box-shadow:inset 0 0 0 1px #0002,0 0 0 1px #fff6}
+.availability.ready{background:#29b56a}
+.availability.almost{background:#f3c329}
+.availability.swap{background:#388eea}
+.drinkTitle small{line-height:1.6}

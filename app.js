@@ -191,8 +191,8 @@ let version=(await r.text()).match(/Version ([0-9.]+)/)?.[1]
 if(!r.ok||!version)throw Error()
 let reg=await navigator.serviceWorker?.getRegistration()
 if(reg)await reg.update()
-msg.textContent='Installed 1.3.0 · Published '+version
-if(version!=='1.3.0'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
+msg.textContent='Installed 1.3.1 · Published '+version
+if(version!=='1.3.1'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
 }catch{msg.textContent='Could not check the server. Try again online.'}
 }
 
@@ -694,9 +694,49 @@ function matchPart(i){
  const uncertain=!have&&state.inventory.some(x=>x.qty>0&&(!x.expiry||x.expiry>=today())&&[norm(i.name),...(aliases[i.name]||[])].includes(norm(x.name)))
  return {...i,qty:Math.ceil((i.qty-have)*1000)/1000,check:uncertain}
 }
+const swaps={
+ 'Bourbon':['Rye whiskey'],'Rye whiskey':['Bourbon'],
+ 'Triple sec':['Cointreau','Orange curaçao'],'Club soda':['Soda water','Sparkling water'],
+ 'Sparkling water':['Club soda','Soda water'],'Champagne':['Prosecco'],'Prosecco':['Champagne'],
+ 'White rum':['Aged rum'],'Aged rum':['Dark rum','White rum'],'Dark rum':['Aged rum'],
+ 'Brandy':['Cognac'],'Cognac':['Brandy'],'Tequila':['Mezcal'],'Mezcal':['Tequila']
+}
 function assess(d){
+ const reserved=new Set(d.items.map(i=>norm(i.name)))
  const gaps=d.items.map(matchPart).filter(Boolean)
- return {d,gaps,missing:gaps.filter(x=>!x.check),rating:barData().ratings[d.name]||0}
+ for(const gap of gaps){
+ const original=d.items.find(i=>i.name===gap.name)
+ const alt=(swaps[gap.name]||[]).find(n=>!reserved.has(norm(n))&&amount(n,original.unit)>=original.qty-1e-8)
+ if(alt){gap.swap=alt;reserved.add(norm(alt))}
+ }
+ const missing=gaps.filter(x=>!x.check&&!x.swap)
+ const status=!gaps.length?'Ready':gaps.every(g=>g.swap)?'Substitution available':
+ gaps.some(g=>g.check&&!g.swap)?'Check supply':missing.length===1?'Almost there':'Missing '+missing.length
+ return {d,gaps,missing,status,rating:barData().ratings[d.name]||0}
+}
+const barSorts=['Suggested','Highest rating','Lowest rating','Name A–Z']
+const barUnits=['fl oz','ml']
+function barPref(key,choices){
+ try{const val=localStorage.getItem(key);if(choices.includes(val))return val}catch{}
+ return choices[0]
+}
+let barOrder=barPref('mk-bar-order',barSorts),pourUnit=barPref('mk-pour',barUnits)
+function changeBar(key,val){
+ if(key==='mk-pour')pourUnit=val;else barOrder=val
+ try{localStorage.setItem(key,val)}catch{}
+ barList()
+}
+function orderDrinks(list,history=false){
+ if(barOrder==='Suggested')return history?list.sort((a,b)=>b.date.localeCompare(a.date)):list
+ return list.sort((a,b)=>{
+ const alpha=(a.d||a).name.localeCompare((b.d||b).name)
+ if(barOrder==='Name A–Z')return alpha
+ return Number(!a.rating)-Number(!b.rating)||(a.rating-b.rating)*(barOrder==='Highest rating'?-1:1)||alpha
+ })
+}
+function dot(status){
+ const color=({'Ready':'ready','Almost there':'almost','Substitution available':'swap'})[status]||'other'
+ return '<i aria-hidden="true" class="availability '+color+'"></i>'+esc(status)
 }
 function barQueue(j){
  const gaps=assess(classics[j]).missing
@@ -738,31 +778,38 @@ function pickDrinks(){
 }
 function barPage(){
  return `<div class="row"><h1>My Bar</h1>${btn('Liquor cabinet','cabinet')}</div>
- <div class="barBanner"><h2>Morgan’s picks</h2><p>Based on your kitchen, bottles and star ratings. Ice is assumed. Garnishes are optional.</p>
+ <div class="barBanner"><h2>Morgan’s picks</h2><p>Based on your kitchen, bottles and star ratings. Ice is assumed. Garnishes are optional. Cocktail pours use 1 fl oz ≈ 30 ml.</p>
  ${pickDrinks().filter(x=>!x.gaps.length&&(!x.rating||x.rating>2)).slice(0,3).map(x=>`<button onclick="showDrink(${classics.indexOf(x.d)})">${esc(x.d.name)}<small>${esc(x.reason)}</small></button>`).join('')||'Check off bottles in My Kitchen to find matches.'}</div>
  <input class="barSearch" type="search" placeholder="Search by cocktail or ingredient" aria-label="Search cocktails" value="${esc(barQuery)}" oninput="barQuery=this.value;barList()">
- <div class="barTabs">${['All','Ready','Missing one','Rated','History'].map((m,j)=>`<button class="secondary" aria-pressed="${barMode===m}" onclick="barMode=this.textContent;barMessage='';render()">${m}</button>`).join('')}</div>
+ <div class="barChoices"><label>Sort by<select onchange="changeBar('mk-bar-order',this.value)">${opts(barSorts,barOrder)}</select></label>
+ <label>Pour units<select onchange="changeBar('mk-pour',this.value)">${opts(barUnits,pourUnit)}</select></label></div>
+ <div class="barTabs">${['All','Ready','Almost there','Substitution available','Rated','History'].map((m,j)=>`<button class="secondary" aria-pressed="${barMode===m}" onclick="barMode=this.textContent;barMessage='';render()">${j>=1&&j<=3?dot(m):m}</button>`).join('')}</div>
  <div role="status">${esc(barMessage)}</div><div id="barList">${drinkRows()}</div>`
 }
 function showDrink(j){
  openDrink=classics[j].name;barMode='All';barQuery='';barMessage='';render()
  $('drink'+j)?.scrollIntoView({block:'center'})
 }
-function barList(){$('barList').innerHTML=drinkRows()}
+function barList(){
+ const notes=$('drinkNotes')?.value,date=$('madeOn')?.value,previous=$('drinkNotes')?.closest?.('article')?.id
+ $('barList').innerHTML=drinkRows()
+ if(previous&&$('drinkNotes')?.closest('article')?.id===previous){$('drinkNotes').value=notes;$('madeOn').value=date}
+}
 function barMeasure(i){
  if(i.unit==='each')return String(i.qty)
  if(i.unit==='dash')return i.qty+' dashes'
- const oz=i.qty/30,whole=Math.floor(oz),part=['','¼','½','¾'][(oz-whole)*4]
- const label=part!==undefined?(whole||'')+part:String(Math.round(oz*100)/100)
- return i.qty+' ml (≈ '+label+' fl oz)'
+ if(pourUnit==='ml')return i.qty+' ml'
+ const oz=i.qty/30,whole=Math.floor(oz)
+ const fraction=new Map([[0,''],[5,'⅙'],[7.5,'¼'],[10,'⅓'],[15,'½'],[20,'⅔'],[22.5,'¾'],[25,'⅚']]).get(i.qty%30)
+ return (fraction===undefined?String(Number(oz.toFixed(2))):String(whole||'')+fraction)+' fl oz'
 }
 function drinkRows(){
  const q=norm(barQuery),b=barData()
- if(barMode==='History')return [...b.history].sort((x,y)=>y.date.localeCompare(x.date)).filter(h=>norm(h.name+' '+h.notes).includes(q)).map(h=>`<article class="panel"><b>${esc(h.name)}</b> · ${esc(h.date)} <span class="gold">${'★'.repeat(h.rating)}</span><p>${esc(h.notes)}</p></article>`).join('')||'<p>No matching drinks logged.</p>'
- return pickDrinks().filter(({d,gaps,missing,rating})=>norm([d.name,...d.items.map(i=>i.name)].join(' ')).includes(q)&&(barMode==='Ready'?!gaps.length:barMode==='Missing one'?missing.length===1:barMode==='Rated'?rating:true)).map(({d,gaps,missing,rating})=>{
+ if(barMode==='History')return orderDrinks([...b.history],true).filter(h=>norm(h.name+' '+h.notes).includes(q)).map(h=>`<article class="panel"><b>${esc(h.name)}</b> · ${esc(h.date)} <span class="gold">${'★'.repeat(h.rating)}</span><p>${esc(h.notes)}</p></article>`).join('')||'<p>No matching drinks logged.</p>'
+ return orderDrinks(pickDrinks()).filter(({d,status,rating})=>norm([d.name,...d.items.map(i=>i.name)].join(' ')).includes(q)&&(barMode==='All'||(barMode==='Rated'?rating:barMode===status))).map(({d,gaps,missing,rating,status})=>{
  const j=classics.indexOf(d),open=openDrink===d.name
- return `<article class="panel drink" id="drink${j}"><button class="drinkTitle" aria-expanded="${open}" onclick="openDrink=${open?"''":"classics["+j+"].name"};barMessage='';barList()"><span>${esc(d.name)}<small>${esc(d.items[0].name)} · ${!gaps.length?'✓ Ready':missing.length?'Missing '+missing.length:'Check quantities'}</small></span><span class="gold">${'★'.repeat(rating)} ${open?'−':'+'}</span></button>
- ${open?`<ul>${d.items.map(i=>{const gap=gaps.find(x=>x.name===i.name);return '<li>'+barMeasure(i)+' '+esc(i.name)+(gap?'<strong> · '+(gap.check?'Check supply':'Missing')+'</strong>':'')+'</li>'}).join('')}</ul>
+ return `<article class="panel drink" id="drink${j}"><button class="drinkTitle" aria-expanded="${open}" onclick="openDrink=${open?"''":"classics["+j+"].name"};barMessage='';barList()"><span>${esc(d.name)}<small>${esc(d.items[0].name)} · ${dot(status)}</small></span><span class="gold">${'★'.repeat(rating)} ${open?'−':'+'}</span></button>
+ ${open?`<ul>${d.items.map(i=>{const gap=gaps.find(x=>x.name===i.name);return '<li>'+barMeasure(i)+' '+esc(i.name)+(gap?'<strong> · '+(gap.swap?'Use '+esc(gap.swap)+' instead (same pour)':gap.check?'Check supply':'Missing')+'</strong>':'')+'</li>'}).join('')}</ul>
  <p>${esc(d.method)}</p>${d.garnish?'<p>Optional · '+esc(d.garnish)+'</p>':''}
  ${missing.length?`<button onclick="barQueue(${j})">Add missing to shopping list</button>`:''}
  <p>Rate anytime, even if you tried it years ago.</p>
@@ -794,7 +841,7 @@ if(screen==='Meal Planner')h=calendar();
 if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}<div class="amountFields">${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div><span class="stapleNote" hidden>Buy as needed · no quantity</span></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span>${(i.bottle||stocked(i.name))?`<form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:`<p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>`}${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
 if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings · ${'★'.repeat(i.rating)}${'☆'.repeat(5-i.rating)}</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
 if(screen==='Ask Morgan'){let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),hist=state.history.filter(h=>h.recipeId===r.id),rating=hist.length?hist.reduce((a,h)=>a+h.rating,0)/hist.length:3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel"><h2>${esc(r.name)}</h2><p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
-if(screen==='Settings'){h=`<h1>Settings</h1>${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.3.0</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div><div class="panel"><h2>Operating cost</h2>$0 in API charges. Live AI is not enabled in this release.</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
+if(screen==='Settings'){h=`<h1>Settings</h1>${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.3.1</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div><div class="panel"><h2>Operating cost</h2>$0 in API charges. Live AI is not enabled in this release.</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
 bindGroups()
 for(let f of document.querySelectorAll('form#ingredient,form#manual')){
  f.oninput=f.onchange=()=>stapleFields(f);stapleFields(f)
