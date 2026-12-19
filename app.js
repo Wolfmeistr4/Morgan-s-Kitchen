@@ -191,8 +191,8 @@ let version=(await r.text()).match(/Version ([0-9.]+)/)?.[1]
 if(!r.ok||!version)throw Error()
 let reg=await navigator.serviceWorker?.getRegistration()
 if(reg)await reg.update()
-msg.textContent='Installed 1.3.2 · Published '+version
-if(version!=='1.3.2'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
+msg.textContent='Installed 1.4.0 · Published '+version
+if(version!=='1.4.0'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
 }catch{msg.textContent='Could not check the server. Try again online.'}
 }
 
@@ -801,12 +801,13 @@ function removeDrink(j){
  return barEdit(b=>b.removed.push(name))
 }
 function pickDrinks(){
+ const profile=tasteProfile()
  const b=barData(),list=drinkBook().filter(d=>!b.removed.includes(d.name)).map(assess)
  const likes=list.filter(x=>x.rating>=4).map(x=>x.d.items[0].name)
  for(const x of list){
  const base=x.d.items[0].name
  x.reason=x.rating>=4?'You rated this '+x.rating+' stars':likes.includes(base)?'Shares '+base.toLowerCase()+' with a favorite':'Everything is on hand'
- x.score=(x.rating>=4?10+x.rating:0)+(likes.includes(base)?4:0)+(x.rating===0?2:0)
+ x.score=tasteFit({name:x.d.name,parts:x.d.items,rating:x.rating},profile).score+(x.rating>=4?10+x.rating:0)+(likes.includes(base)?4:0)+(x.rating===0?2:0)
  }
  return list.sort((a,b)=>a.gaps.length-b.gaps.length||b.score-a.score||a.d.name.localeCompare(b.d.name))
 }
@@ -902,7 +903,7 @@ function saveMix(b,slot,draft){
 function barPage(){
  return `<div class="row"><h1>My Bar</h1><button onclick="editDrink()">+ New cocktail</button><dialog id="mixEditor" aria-label="Cocktail editor"></dialog>${btn('Liquor cabinet','cabinet')}</div>
  <div class="barBanner"><h2>Morgan’s picks</h2><p>Based on your kitchen, bottles and star ratings. Ice is assumed. Garnishes are optional. Cocktail pours use 1 fl oz ≈ 30 ml.</p>
- ${pickDrinks().filter(x=>!x.gaps.length&&(!x.rating||x.rating>2)).slice(0,3).map(x=>`<button onclick="showDrink(${drinkBook().indexOf(x.d)})">${esc(x.d.name)}<small>${esc(x.reason)}</small></button>`).join('')||'Check off bottles in My Kitchen to find matches.'}</div>
+ ${variedPicks(pickDrinks().filter(x=>!x.gaps.length&&(!x.rating||x.rating>2)),barDraw).map(x=>`<button onclick="showDrink(${drinkBook().indexOf(x.d)})">${esc(x.d.name)}<small>${esc(x.reason)}</small></button>`).join('')||'Check off bottles in My Kitchen to find matches.'}</div>
  <input class="barSearch" type="search" placeholder="Search by cocktail or ingredient" aria-label="Search cocktails" value="${esc(barQuery)}" oninput="barQuery=this.value;barList()">
  <div class="barChoices"><label>Sort by<select onchange="changeBar('mk-bar-order',this.value)">${opts(barSorts,barOrder)}</select></label>
  <label>Pour units<select onchange="changeBar('mk-pour',this.value)">${opts(barUnits,pourUnit)}</select></label></div>
@@ -947,6 +948,193 @@ function validBar(b){
  return b===undefined||!!(b&&Array.isArray(b.bottles)&&b.bottles.every(x=>typeof x==='string')&&Array.isArray(b.removed)&&b.removed.every(named)&&b.ratings&&typeof b.ratings==='object'&&!Array.isArray(b.ratings)&&Object.entries(b.ratings).every(([k,v])=>named(k)&&score(v))&&Array.isArray(b.history)&&b.history.every(h=>h&&named(h.name)&&score(h.rating)&&(h.date===undefined||typeof h.date==='string')&&typeof h.notes==='string'))
 }
 
+function profileValid(p){
+ const words=a=>Array.isArray(a)&&a.length<=100&&a.every(s=>typeof s==='string'&&s.trim().length&&s.length<100)
+ return !!p&&['cuisines','flavors','styles','avoid','lessOften','occasional'].every(k=>words(p[k]))&&
+ Array.isArray(p.spirits)&&p.spirits.length<=10&&p.spirits.every(words)&&['quick','easyCleanup','extraServings'].every(k=>typeof p[k]==='boolean')
+}
+function tasteProfile(){
+ try{const p=JSON.parse(localStorage.getItem('mk-taste'));return profileValid(p)?p:null}catch{return null}
+}
+async function importTaste(input){
+ if(!input.files[0])return
+ try{
+ const p=JSON.parse(await input.files[0].text())
+ if(!profileValid(p))throw Error()
+ localStorage.setItem('mk-taste',JSON.stringify(p));render()
+ }catch{alert('Could not save this preference file. Check the JSON and available device storage.')}
+}
+function tasteSettings(){
+ const p=tasteProfile()
+ return `<details class="panel"><summary>Taste preferences · ${p?'Active':'Optional'}</summary>
+ <p>Used on this device for Ask Morgan and My Bar. Keep your file separately from kitchen backups.</p>
+ ${p?'<p>'+esc(p.cuisines.join(' · '))+'</p><p>Spirit preferences · '+esc(p.spirits.map((a,j)=>(5-j)+'★ '+a.join(' / ')).join(' · '))+'</p><button class="secondary" onclick="localStorage.removeItem(\'mk-taste\');render()">Remove preferences</button>':''}
+ <label>Load preference file<input type="file" accept=".json,application/json" onchange="importTaste(this)"></label></details>`
+}
+function tasteFit(x,p){
+ let score=0,why=[]
+ if(!p)return {score,why}
+ const bump=(n,reason)=>{score+=n;if(reason)why.push(reason)}
+ const words=s=>' '+norm(s).replace(/[^a-z0-9à-ž]+/g,' ')+' '
+ const text=words([x.name,x.recipe?.tags,...x.parts.map(i=>i.name)].join(' '))
+ const match=a=>a.find(s=>text.includes(words(s)))
+ if(x.recipe){
+ const r=x.recipe,c=match(p.cuisines)
+ if(c)bump(3,c)
+ if(match(p.flavors))bump(3,'Spicy ingredients')
+ if(p.quick&&r.minutes)bump(Math.max(-6,Math.min(3,(45-r.minutes)/6)),r.minutes<=30?'Quick meal':'')
+ if(p.extraServings&&r.servings>1)bump(Math.min(4,r.servings-1),r.servings+' servings')
+ if(p.easyCleanup){
+ const tools=(r.equipment||[]).filter(s=>/pan|pot|sheet|bowl|wok|skillet|dutch oven|tray|dish/i.test(s))
+ if(match(['one pot','one pan','sheet pan']))bump(4,'One-pan recipe')
+ else if(tools.length===1)bump(2,'One cooking vessel listed')
+ else if(tools.length>1)bump(-2*(tools.length-1))
+ }
+ }else{
+ const tier=p.spirits.findIndex(a=>a.some(s=>words(x.parts[0].name).includes(words(s))))
+ if(tier>=0)bump(Math.max(1,7-tier*2),x.parts[0].name+' base')
+ if(match(p.styles))bump(4,'Favorite style')
+ if(match(p.occasional))bump(-1)
+ if(match(p.lessOften))bump(-9)
+ if(match(p.avoid))bump(-24)
+ }
+ return {score:score*(x.rating?0.35:1),why}
+}
+
+// Weighted sampling without replacement. Keep the bar stable while browsing.
+const sessionDraws=new Map()
+function barDraw(x){
+ if(!sessionDraws.has(x.d.name))sessionDraws.set(x.d.name,Math.random())
+ return sessionDraws.get(x.d.name)
+}
+function variedPicks(items,draw=Math.random){
+ return items.map(x=>({x,key:x.score-4*Math.log(-Math.log(Math.max(1e-12,draw(x))))}))
+ .sort((a,b)=>b.key-a.key).slice(0,3).map(o=>o.x)
+}
+function localIdeas(question){
+ const profile=tasteProfile()
+ const q=norm(question),drinks=/tiki|mezcal|whisky|scotch|cocktail|drink|gin\b|bourbon|whiskey|rum\b|tequila|vodka|martini/.test(q)
+ const fresh=/unrated|new to me|haven.t (tried|rated)/.test(q)
+ const limit=Number(q.match(/(\d+)\s*(?:min|minute)/)?.[1]||0)
+ const available=/right now|no shopping|without (?:going )?(?:grocery )?shopping|on hand|already have/.test(q)
+ const words=q.split(/[^a-z0-9]+/).filter(w=>w.length>=3)
+ const overlap=names=>words.filter(w=>names.some(n=>norm(n).split(/[^a-z0-9]+/).includes(w))).length
+ const list=drinks?pickDrinks().map(({d,gaps,rating})=>({name:d.name,rating,parts:d.items,missing:gaps.length,drink:drinkBook().indexOf(d)})):
+ state.recipes.map(r=>{
+ const past=state.history.filter(h=>h.recipeId===r.id)
+ return {name:r.name,rating:past.length?past.reduce((a,h)=>a+h.rating,0)/past.length:0,parts:r.ingredients,missing:missing([{recipe:r,servings:r.servings}]).length,recipe:r}
+ })
+ const requested=drinks&&q.match(/\b(gin|rum|whiskey|whisky|bourbon|tequila|vodka|mezcal|scotch)\b/)?.[1]
+ const matches=x=>!requested||x.parts.some(i=>/^(whiskey|whisky)$/.test(requested)?/whisk[e]?y|bourbon|scotch/i.test(i.name):norm(i.name).split(' ').includes(requested))
+ const ranked=list.filter(x=>matches(x)&&(!fresh||!x.rating)&&(!available||!x.missing)&&(!limit||!x.recipe||x.recipe.minutes<=limit)).map(x=>{
+ const soon=state.inventory.filter(i=>i.expiry&&i.expiry>=today()&&i.expiry<=offset(today(),3)&&i.qty>0&&x.parts.some(p=>norm(i.name)===norm(p.name))).map(i=>i.name)
+ const fit=tasteFit(x,profile)
+ const score=fit.score+overlap([x.name,...x.parts.map(p=>p.name)])*18+(x.rating||3)*3-10*x.missing+soon.length*6
+ return {...x,soon,score,why:fit.why}
+ })
+ return drinks?variedPicks(ranked):ranked.sort((a,b)=>b.score-a.score).slice(0,3)
+}
+let aiTurn=null, aiBusy=false, aiRevision=0
+const aiOn=()=>{try{return localStorage.getItem('mk-ai')==='on'}catch{return false}}
+function aiSettings(){
+ return `<section class="panel"><h2>AI & annual cost</h2>
+ <div id="annual" aria-live="polite">Checking budget…</div>
+ <div class="row"><button onclick="controlAI('enable')">Enable AI</button>
+ <button class="danger" onclick="controlAI('disable')">Disable AI</button>
+ <button class="secondary" onclick="controlAI('status')">Refresh</button></div>
+ <button class="secondary" onclick="controlAI('verify')">Check keyless sign-in</button>
+ <p id="aiNotice"  role="status"></p>
+ <small>Only Send to Morgan uses credits. Disabling stops new requests. Offline, it stops this device only. Reconnect and tap Disable AI again for all devices.</small></section>`
+}
+function drawCost(s){
+ const el=$('annual')
+ if(!el)return
+ const money=n=>'$'+(n/1e9).toFixed(5)
+ const used=s.spent+s.held
+ const status=s.configured===false?'Keyless setup incomplete':s.locked?'Locked by server':s.end&&Date.now()>=s.end?'Period ended':used+4500000>s.limit?'Limit reached':!s.on?'Off':aiOn()?'On':'Off on this device'
+ el.innerHTML=`<strong>${status} · ${s.count} requests</strong>
+ <p>${money(s.spent)} estimated usage · ${money(s.held)} reserved</p>
+ <progress style="width:100%;accent-color:#70ab87" max="5000000000" value="${used}" aria-label="Annual budget used"></progress>
+ <p>${money(Math.max(0,s.limit-used))} available before the $4 stop · $5 annual budget</p>
+ <p>${s.end?'Ends '+new Date(s.end).toLocaleString():'Starts when first enabled'} · No automatic renewal</p>
+ <small>App estimates only. Pending or unconfirmed requests keep their reservation.</small>`
+}
+async function aiCall(action,body){
+ const host=localStorage.getItem('mk-host'),token=localStorage.getItem('mk-key')
+ if(!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(host)||!token)throw Error('Connect the recipe importer in Settings first.')
+ const r=await fetch(host+'/ai/'+action,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token},body,signal:AbortSignal.timeout(45000)})
+ if(!r.ok)throw Error('Check your connection, Worker version and import key.')
+ const data=await r.json()
+ if(!data.state)throw Error('No budget data available.')
+ return data
+}
+async function controlAI(action){
+ if(action==='enable'&&!confirm('Start or resume paid AI on this device and enable the server? The annual tracker stops requests at $4.'))return
+ if(action==='disable'){localStorage.removeItem('mk-ai');aiTurn=null}
+ const rev=++aiRevision
+ const notice=$('aiNotice')
+ notice.textContent='Connecting…'
+ try{
+  const data=await aiCall(action)
+  if(rev!==aiRevision)return
+  if(action==='enable'&&!data.error&&data.state.on)localStorage.setItem('mk-ai','on')
+  if(!data.state.on)localStorage.removeItem('mk-ai')
+  drawCost(data.state)
+  notice.textContent=data.error||(data.verified?'Keyless sign-in verified. No model request sent.':'')
+ }catch(e){
+  if(rev!==aiRevision)return
+  if($('annual'))$('annual').textContent='Tracker unavailable · Server status unknown'
+  notice.textContent=(action==='disable'?'Off here. Retry online to disable everywhere. ':'')+e.message
+ }
+}
+function aiPanel(){
+ return `<section class="panel"><h2>Chat with Morgan</h2>
+ ${aiOn()?`<p>Send shares your question, previous exchange, matching recipes or cocktails, up to 30 stocked ingredient names, availability and ratings with OpenAI.</p>
+ <label><input type="checkbox" style="width:auto" id="aiTaste"> Include my taste preferences</label>
+ <div id="aiReply" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(aiTurn?.answer||'')}</div>
+ <textarea id="aiText" maxlength="700" placeholder="What could I cook tonight?"></textarea>
+ <div class="row"><button onclick="sendAI()">Send to Morgan</button>
+ <button class="secondary" onclick="aiTurn=null;render()">Clear conversation</button></div>`:'AI is off on this device. Enable it in Settings or use free local suggestions.'}</section>`
+}
+function sharedTaste(){const p=tasteProfile();return p&&Object.fromEntries('cuisines flavors styles avoid lessOften occasional spirits quick easyCleanup extraServings'.split(' ').map(k=>[k,p[k]]))}
+async function sendAI(){
+ const out=$('aiReply'),q=$('aiText').value.trim()
+ if(!q||aiBusy||!aiOn())return
+ aiBusy=true
+ out.textContent='Thinking…'
+ try{
+  const matches=localIdeas(q+' '+(aiTurn?.question||'')).slice(0,3).map(x=>({
+   name:x.name,minutes:x.recipe?.minutes,rating:x.rating,missingCount:x.missing,
+   ingredients:x.parts.slice(0,12).map(i=>String(i.name).slice(0,40)),useSoon:x.soon
+  }))
+  const payload={question:q,previous:aiTurn,matches,stock:state.inventory.filter(i=>i.qty>0||i.unit==='available').slice(0,30).map(i=>i.name),preferences:$('aiTaste').checked?sharedTaste():null}
+  const size=()=>new TextEncoder().encode(JSON.stringify(payload)).length
+  while(size()>10000&&matches.length)matches.pop()
+  if(size()>10000)throw Error('Clear the conversation or shorten your question.')
+  const data=await aiCall('ask',JSON.stringify(payload))
+  if(data.error)throw Error(data.error)
+  if(!aiOn()||out!==$('aiReply'))return
+  aiTurn={question:q,answer:data.answer.slice(0,1800)}
+  out.textContent=data.answer
+  $('aiText').value=''
+ }catch(e){out.textContent=e.message+' Try Find ideas for free local suggestions.'}
+ finally{aiBusy=false}
+}
+function ideaPanel(){
+ return `<section class="panel"><h2>What sounds good?</h2><p>Local suggestions · Searches saved meals and cocktails by ingredient, time, ratings and availability.</p>
+ <div class="row"><button class="secondary" onclick="askLocal(this.textContent)">Dinner under 30 min</button><button class="secondary" onclick="askLocal(this.textContent)">Unrated cocktails on hand</button></div>
+ <label>Ask Morgan<input type="search" style="width:100%" id="localQuestion" placeholder="What can I make with chicken right now?" onkeydown="if(event.key==='Enter')askLocal(this.value)"></label>
+ <button onclick="askLocal($('localQuestion').value)">Find ideas</button><div id="localAnswers" aria-live="polite"></div></section>`
+}
+function askLocal(q){
+ $('localQuestion').value=q
+ $('localAnswers').innerHTML=localIdeas(q).map(x=>`<article><h3>${esc(x.name)}</h3>
+ <p>${x.recipe?x.recipe.minutes+' min · ':''}${x.rating?x.rating.toFixed(1)+' ★':'Unrated'} · ${x.missing?x.missing+' ingredients to check':'Ready now'}</p>
+ ${x.why.length?'<p>'+esc(x.why.join(' · '))+'</p>':''}
+ ${x.soon.length?'<p>Use soon · '+esc(x.soon.join(', '))+'</p>':''}
+ ${x.recipe?btn('Cook','cook:'+x.recipe.id):`<button onclick="go('My Bar');showDrink(${x.drink})">View cocktail</button>`}</article>`).join('')||'<p>No matches. Try a broader search.</p>'
+}
+
 function render(){ $('nav').innerHTML=tabs.map((t,j)=>btn(t,'go:'+t,t===screen?'active':'').replace('>'+t,'>'+(j===3?'<svg aria-hidden=true width=21 height=21 viewBox="0 0 24 24"><path stroke="currentColor" stroke-width=1.7 fill=none d="M2 4H22L12 14ZM12 14V21M6 21H18M6 8H18"/></svg>':icon(j>3?j-1:j))+t)).join('');let h='';if(screen==='Dashboard'){let exp=state.inventory.filter(i=>i.expiry&&i.expiry<=offset(today(),3));h=`<h1>Today’s menu</h1><p class="muted">${new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})}</p><div class="grid">${[[state.inventory.length,'Ingredient lots'],[state.recipes.length,'Recipes'],[exp.length,'Expiring or expired'],[Object.entries(state.plan).filter(([k,v])=>k.slice(0,10)>=today()&&k.slice(0,10)<=offset(today(),6)&&recipe(v.id)&&!v.done).length,'To cook in 7 days']].map(([n,l])=>`<div class="panel"><div class="stat">${n}</div>${l}</div>`).join('')}</div><div class="panel"><h2>Today</h2>${['Breakfast','Lunch','Dinner'].map(m=>{let k=today()+' '+m,v=state.plan[k];return `<div class="row lot"><div><small>${m}</small><br><b>${esc(recipe(v?.id)?.name||(batch(v?.id)?batch(v.id).name+' · Leftover':'')||(v?.id==='skip'?'Skip':v?.id==='out'?'Eating out':'Unplanned'))}</b></div>${v?.done?'<span class="pill">✓ Done</span>':recipe(v?.id)?btn('Cook','cookplan:'+k,''):btn(batch(v?.id)?'Eat / edit':v?'Change':'+ Plan','slot:'+k)}</div>`}).join('')}<br>${btn('Plan meals','go:Meal Planner')} ${btn('Find a meal','go:Ask Morgan')} ${!state.inventory.length&&!state.recipes.length?btn('Load sample data','sample'):''}</div><div class="panel"><h2>Ingredient dates</h2>${exp.sort((a,b)=>a.expiry.localeCompare(b.expiry)).map(i=>`<div class="lot row"><div>${esc(i.name)}</div>${due(i.expiry)}</div>`).join('')||'Nothing due in the next three days.'}</div>`}
 if(screen==='My Bar')h=barPage();
 if(screen==='My Kitchen'){
@@ -962,8 +1150,9 @@ if(screen==='My Recipes'){let r=recipe(editRecipe)||{};h=`<h1>My Recipes</h1>${e
 if(screen==='Meal Planner')h=calendar();
 if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}<div class="amountFields">${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div><span class="stapleNote" hidden>Buy as needed · no quantity</span></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span>${(i.bottle||stocked(i.name))?`<form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:`<p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>`}${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
 if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings · ${'★'.repeat(i.rating)}${'☆'.repeat(5-i.rating)}</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
-if(screen==='Ask Morgan'){let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),hist=state.history.filter(h=>h.recipeId===r.id),rating=hist.length?hist.reduce((a,h)=>a+h.rating,0)/hist.length:3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel"><h2>${esc(r.name)}</h2><p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
-if(screen==='Settings'){h=`<h1>Settings</h1>${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.3.2</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div><div class="panel"><h2>Operating cost</h2>$0 in API charges. Live AI is not enabled in this release.</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
+if(screen==='Ask Morgan'){let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),hist=state.history.filter(h=>h.recipeId===r.id),rating=hist.length?hist.reduce((a,h)=>a+h.rating,0)/hist.length:3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${aiPanel()}${ideaPanel()}${tasteSettings()}${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel"><h2>${esc(r.name)}</h2><p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
+if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.4.0</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your personal kitchen data.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').innerHTML=h;if(screen==='My Recipes')$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1';if(screen==='Shopping List')refreshCart();
+if(screen==='Settings')controlAI('status')
 bindGroups()
 for(let f of document.querySelectorAll('form#ingredient,form#manual')){
  f.oninput=f.onchange=()=>stapleFields(f);stapleFields(f)
