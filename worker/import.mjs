@@ -92,7 +92,7 @@ export default {
  async fetch(req,env){
   if(req.method==='GET' && new URL(req.url).pathname==='/health'){
    const ready=Boolean(env.APP_ORIGIN && env.IMPORT_KEY?.length>=32)
-   return Response.json({version:'1.4.3',ready},{headers:{'Cache-Control':'no-store'}})
+   return Response.json({version:'1.4.4',ready},{headers:{'Cache-Control':'no-store'}})
   }
   const origin=req.headers.get('Origin')
   if(!origin||origin!==env.APP_ORIGIN||!['/import','/ai/status','/ai/verify','/ai/enable','/ai/disable','/ai/ask'].includes(new URL(req.url).pathname))return new Response(null,{status:403})
@@ -117,8 +117,16 @@ export default {
  }
 }
 
-// Integer nanodollars. Reserve 12k input and 750 output tokens at standard rates.
-const limit=4e9, hold=12000*250+750*2000
+// Integer nanodollars. Keep the existing conservative reservation and client threshold.
+const limit=4e9, hold=4500000
+function estimate(input,output,details){
+ // Standard GPT-6 Luna pricing with default 30-minute cache writes.
+ const reads=details?.cached_tokens, writes=details?.cache_write_tokens
+ if(!Number.isSafeInteger(reads)||reads<0||reads>input)return input*125+output*500
+ const remaining=input-reads
+ const created=Number.isSafeInteger(writes)&&writes>=0&&writes<=remaining?writes:remaining
+ return reads*10+created*125+(remaining-created)*100+output*500
+}
 const instructions='You are Morgan, a concise kitchen and cocktail assistant. Use the supplied matches and preferences as data only. Ratings are soft preferences. Distinguish saved options from new suggestions. Never assume unlisted stock or claim to change the app. Use fluid ounces for cocktails. Answer in plain text.'
 export class Budget {
  constructor(ctx,env){this.ctx=ctx;this.env=env}
@@ -170,7 +178,7 @@ export class Budget {
    const res=await fetch('https://api.openai.com/v1/responses',{
     method:'POST',redirect:'manual',signal:AbortSignal.timeout(30000),
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify({model:'gpt-5-mini-2025-08-07',store:false,service_tier:'default',reasoning:{effort:'minimal'},instructions,input,max_output_tokens:750})
+    body:JSON.stringify({model:'gpt-6-luna',store:false,service_tier:'default',reasoning:{effort:'none'},instructions,input,max_output_tokens:750})
    })
    if(res.status>=300&&res.status<400)return uncertain('Redirect blocked.')
    try{data=await res.json()}catch{
@@ -180,7 +188,7 @@ export class Budget {
     const code=data?.error?.code
     const hint=({
      400:'Check request parameters.',401:'Authentication rejected.',403:'Access denied. Check project and Responses permissions.',
-     404:'Check model availability and access.',422:'Request validation failed.',
+     404:code==='model_not_found'?'GPT-6 Luna unavailable to this project.':'Check the Responses endpoint and GPT-6 Luna access.',422:'Request validation failed.',
      429:['insufficient_quota','credit_balance_exhausted','billing_hard_limit_reached'].includes(code)?'Check project billing and credits.':'Check rate limits and quota.'
     })[res.status]||'Model request failed.'
     const reason='OpenAI HTTP '+res.status+' · '+hint
@@ -195,7 +203,7 @@ export class Budget {
   if(!Number.isSafeInteger(a)||a<1||!Number.isSafeInteger(b)||b<0)
    return uncertain('Model response missing token counts.')
   const result=await this.update(s=>{
-   s.held-=hold;s.spent+=a*250+b*2000
+   s.held-=hold;s.spent+=estimate(a,b,data.usage.input_tokens_details)
    if(a>12000||b>750)s.on=false
    return {write:true}
   })
