@@ -1,0 +1,42 @@
+const vm=require('vm'),fs=require('fs'),assert=require('assert')
+const storage=new Map([['mk-host','https://test.example.workers.dev'],['mk-key','a'.repeat(32)],['mk-ai','on']]),els={}
+const ctx={URL,TextEncoder,AbortSignal,assert,crypto:require('crypto').webcrypto,structuredClone,console,document:{querySelectorAll:()=>[],getElementById:id=>els[id]??={}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}}
+vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[0]+`
+;(async()=>{
+ state=blank();state.inventory=[{id:'a',name:'chicken',qty:2,unit:'lb',expiry:''},{id:'b',name:'rice',qty:2,unit:'cup',expiry:''}]
+ write=async()=>{};render=()=>{}
+ discoveryKind='meal';$('aiText').value='chicken';$('onlyHave').checked=true;$('aiTaste').checked=false
+ assert.equal(sourceMode(),'Prefer published recipes')
+ assert(aiPanel().includes('Published recipes only'))
+ const base={name:'Published chicken rice',recipeIngredient:['1 lb chicken','1 cup rice'],recipeInstructions:['Cook until done.'],recipeYield:'2 servings',totalTime:'PT25M',recipeCategory:'Dinner',tool:[]}
+ let web=0,ai=0,scenario='web'
+ const fallback={name:'Original chicken',minutes:8,servings:1,tags:[],equipment:[],ingredients:[{name:'chicken',qty:0.25,unit:'lb'},{name:'rice',qty:1,unit:'cup'}],steps:['Simmer until done.'],garnish:'',why:'Stock match',sourceCandidates:['https://www.budgetbytes.com/other-chicken/']}
+ fetch=async(url,req)=>{
+  if(url.endsWith('/import')){
+   web++;assert(!req.body);assert(req.headers['X-Recipe-URL'].startsWith('https://'));assert(!req.headers['X-Recipe-URL'].includes('?'))
+   const ok=scenario==='web'||scenario==='lead'&&req.headers['X-Recipe-URL'].includes('other-chicken')
+   return {ok,status:502,json:async()=>({...base,name:scenario==='lead'?'Other published chicken':base.name,recipeIngredient:scenario==='lead'?['1 lb chicken']:base.recipeIngredient,recipeInstructions:scenario==='lead'?['Roast until done.']:base.recipeInstructions,sourceUrl:req.headers['X-Recipe-URL']})}
+  }
+  ai++;const payload=JSON.parse(req.body)
+  assert.equal(payload.preferPublished,sourceMode()!=='AI-generated only'?true:undefined)
+  return {ok:true,json:async()=>({state:{},answer:JSON.stringify(fallback)})}
+ }
+ await sendAI()
+ assert(web>0&&web<=3);assert.equal(ai,0);assert.equal(discovered.draft.source.kind,'web')
+ assert(ideaCard().includes('Published recipe ·'));assert(ideaCard().includes('rel="noopener noreferrer"'))
+ await saveIdea();assert.equal(state.recipes.at(-1).source.kind,'web');assert(valid(backupState()))
+ scenario='lead';$('aiText').value='chicken';await sendAI()
+ assert.equal(ai,1);assert.equal(discovered.draft.source.kind,'web');assert.equal(discovered.draft.source.label,'budgetbytes.com')
+ scenario='none';$('aiText').value='chicken';await sendAI()
+ assert.equal(ai,2);assert.equal(discovered.draft.source.kind,'ai');assert(ideaCard().includes('AI-generated'))
+ localStorage.setItem('mk-recipe-source','Published recipes only');$('aiText').value='chicken';await sendAI()
+ assert.equal(ai,2);assert(!discovered);assert($('aiReply').textContent.includes('No suitable published recipe'))
+ localStorage.setItem('mk-recipe-source','AI-generated only');const before=web;$('aiText').value='chicken';await sendAI();assert.equal(web,before);assert.equal(ai,3)
+ assert.throws(()=>parsePublished('meal',{...base,recipeIngredient:['chicken as needed']},'https://www.budgetbytes.com/example'),/review/)
+ assert.throws(()=>parsePublished('meal',{...base,recipeYield:'2–4'},'https://www.budgetbytes.com/example'),/review/)
+ const cocktail=parsePublished('cocktail',{name:'Example sour',recipeIngredient:['1 1/2 ounces tequila','1/2 ounce lime juice','2 dashes bitters','Garnish: lime'],recipeInstructions:['Shake with ice.'],recipeYield:'1 cocktail'},'https://www.liquor.com/example')
+ assert.equal(cocktail.draft.items[0].qty,45);assert.equal(cocktail.draft.items[2].unit,'dash');assert.equal(cocktail.draft.garnish,'lime')
+ assert(!validSource({kind:'web',label:'bad',url:'javascript:alert(1)'}))
+ assert.equal(sourceText({}),'Source not recorded')
+ console.log('Published-first, bounded verification, dynamic leads, source modes, zero-credit success, fallback, quantities, safe source link, privacy and backup passed')
+})()`,ctx)

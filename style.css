@@ -202,3 +202,37 @@ body:has(.timerDeck) #clocks:has(.row:nth-child(3)){display:block}
 .ideaActions { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; }
 .ideaActions button { min-height:44px; white-space:normal; }
 @media(max-width:480px){.ideaActions button { flex:1 1 135px; }}
+
+/* Settings and optional recipe photography */
+.settingsPage { max-width: 920px; }
+.settingsPage > h1 { margin-bottom: 22px; }
+.settingsPage > .panel { padding: 21px 24px; margin: 0 0 16px; }
+.settingsPage > .panel > h2 { margin: 0 0 12px; }
+.settingsPage > .panel > :last-child { margin-bottom: 0; }
+.settingsPage > .panel > details > summary { padding: 0; min-height: 44px; display: flex; align-items: center; gap: 10px; list-style: none; }
+.settingsPage > .panel > details > summary::before { content: '›'; color: #71967b; font-size: 25px; line-height: 1; flex: none; }
+.settingsPage > .panel > details[open] > summary::before { transform: rotate(90deg); }
+.settingsPage > .panel > details[open] > summary { margin-bottom: 14px; border-bottom: 1px solid #91a29345; }
+.settingsPage > .panel > details + small:empty, .settingsPage p[role=status]:empty { display:none; }
+.settingsPage .row { gap: 10px; margin: 12px 0; }
+.settingsPage > .panel > button { margin: 6px 6px 6px 0; }
+.settingsPage label:not(.mkCheck) { margin: 14px 0 8px; }
+.settingsPage label:not(.mkCheck) > :is(input,select) { display:block; width:100%; margin-top:6px; }
+.settingsPage input[type=file] { width:100%; }
+.settingsPage #versionStatus { margin:14px 0 8px; }
+.settingsPage #annual p { margin:8px 0; }
+.recipePhoto { margin:0 0 14px; min-width:0; overflow:hidden; }
+.recipePhoto img { display:block; width:100%; aspect-ratio:16/10; object-fit:cover; border-radius:13px; background:#8a9d8a20; }
+.recipePhoto figcaption { padding-top:5px; font-size:12px; line-height:1.4; color:inherit; opacity:.85; overflow-wrap:anywhere; }
+.recipePhoto a { color:inherit; text-decoration:underline; }
+.photoEditor { margin:14px 0; border:1px solid #8fa69460; border-radius:13px; padding:12px; }
+.photoEditor .recipePhoto { max-width:440px; }
+.photoEditor label { font-size:14px; margin:0; }
+.photoEditor input { display:block; width:100%; margin-top:6px; min-height:44px; }
+.photoEditor small { display:block; margin-top:8px; }
+.photoThumb { display:inline-block; width:55px; height:44px; object-fit:cover; border-radius:8px; vertical-align:middle; margin-right:10px; }
+.barBanner .photoThumb { display:block; width:100%; height:100px; margin:0 0 6px; }
+.newIdea .recipePhoto { max-width:560px; }
+@media(max-width:600px){.settingsPage > .panel{padding:16px;margin-bottom:12px}.settingsPage .row button{flex:1 1 135px}.settingsPage > .panel > button{margin:5px 4px 5px 0}.photoThumb{width:48px;height:38px}}
+
+.brandIcon{flex-shrink:0;border-radius:9px;object-fit:cover}.recipeSource{margin:.4em 0;color:var(--muted,inherit);overflow-wrap:anywhere}.recipeSource a{color:inherit;text-decoration:underline}
