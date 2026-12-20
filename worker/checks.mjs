@@ -194,9 +194,9 @@ async function sourcePhoto(raw,base){
 // are sent to photo providers. Only the query typed/confirmed by the user reaches search services.
 // Curated Commons thumbnail, file page and license for exact drink names.
 const drinkPhotos=new Map([
- ['sazerac',['fc','SazeracCocktail.jpg',330,'Gtandersson','CC BY 4.0','by/4.0']],
- ['aviation',['fb','Aviation_(8711278074).jpg',330,'Adrian Scottow','CC BY-SA 2.0','by-sa/2.0']],
- ['gimlet',['fd','A_Gimlet_cocktail_(Isla_Holbox).jpg',500,'Bruno Rijsman','CC BY-SA 2.0','by-sa/2.0']]
+ ['sazerac',['fc','SazeracCocktail.jpg',960,'Gtandersson','CC BY 4.0','by/4.0']],
+ ['aviation',['fb','Aviation_(8711278074).jpg',960,'Adrian Scottow','CC BY-SA 2.0','by-sa/2.0']],
+ ['gimlet',['fd','A_Gimlet_cocktail_(Isla_Holbox).jpg',960,'Bruno Rijsman','CC BY-SA 2.0','by-sa/2.0']]
 ])
 async function commonsPhotos(query,limit,signal,page){
  const photos=[]
@@ -325,6 +325,29 @@ async function liquorPhoto(query,signal){
  return null
 }
 // Exact publisher match only. Never use a similar variation as the requested drink.
+function photoVersions(recipe,html,url){
+ const originals=[recipe.image].flat().map(imageCandidate).filter(Boolean)
+ const candidates=new Map()
+ function add(raw,width=0){
+  try{
+   const u=allowed(imageAddress(raw,url).href)
+   if(u.hostname!==url.hostname||!u.pathname.startsWith('/wp-content/uploads/'))return
+   const size=u.pathname.match(/-(\d+)x(\d+)\.[a-z]+$/i)
+   const w=width||Number(size?.[1])||800
+   candidates.set(u.href,{u,score:Math.abs(w-960)+(w<500?1600:0)})
+  }catch{}
+ }
+ const stem=s=>s.replace(/(?:-\d+x\d+)?\.(?:jpg|jpeg|webp|png)(?:\?.*)?$/i,'')
+ for(const raw of originals)add(raw)
+ const roots=new Set([...candidates.keys()].map(stem))
+ for(const [,set] of html.matchAll(/\bsrcset=["']([^"']{1,4096})["']/gi)){
+  for(const item of set.split(',')){
+   const m=item.trim().match(/^(https:\/\/\S+)\s+(\d+)w$/)
+   if(m&&roots.has(stem(m[1])))add(m[1],Number(m[2]))
+  }
+ }
+ return [...candidates.values()].sort((a,b)=>a.score-b.score).slice(0,3).map(x=>x.u)
+}
 async function couplePhoto(query,signal){
  const slug=cocktailSlug(query)
  if(!slug||slug.length>80)return null
@@ -336,10 +359,8 @@ async function couplePhoto(query,signal){
    const {html,url}=await load(new URL('https://'+host+'/'+suffix+'/'),{signal,hostCheck:u=>u.hostname===host&&/^\/[a-z0-9-]+\/?$/.test(u.pathname)})
    const recipe=readPage(html)
    if(key(recipe.name)!==key(query))continue
-   for(const candidate of [recipe.image].flat().slice(0,3)){
+   for(const u of photoVersions(recipe,html,url)){
     try{
-     const u=allowed(imageAddress(imageCandidate(candidate),url).href)
-     if(u.hostname!==host||!u.pathname.startsWith('/wp-content/uploads/'))continue
      const data=await imageData(u,{signal})
      return {kind:'reference',data,credit:'A Couple Cooks',license:'',link:url.href,licenseLink:''}
     }catch{}
@@ -349,8 +370,8 @@ async function couplePhoto(query,signal){
  return null
 }
 async function referencePhotos(query,limit,source,cocktail=false,notices=[],page=1){
- let publisher=source==='liquor'||(page===1&&source==='all'&&cocktail)?await liquorPhoto(query,AbortSignal.timeout(4000)):null
- if(page===1&&!publisher&&(source==='liquor'||source==='all'&&cocktail))notices.push('Liquor.com could not supply a matching photo.')
+ let publisher=source==='liquor'?await liquorPhoto(query,AbortSignal.timeout(4000)):null
+ if(page===1&&!publisher&&source==='liquor')notices.push('Liquor.com could not supply a matching photo.')
  if(source==='liquor')return publisher?[publisher]:[]
 
  const signal=AbortSignal.timeout(9000)
@@ -391,7 +412,7 @@ async function featuredPhoto(query,signal){
 }
 async function searchPhotos(query,signal,alternate,photos,limit,add,page){
  const search=new URL('https://commons.wikimedia.org/w/api.php')
- for(const [k,v] of Object.entries({action:'query',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:'10',gsrwhat:'text',prop:'imageinfo',iiprop:'url|mime|extmetadata',iiurlwidth:'500',iiextmetadatafilter:'Artist|LicenseShortName|LicenseUrl|AttributionRequired',format:'json',formatversion:'2'}))search.searchParams.set(k,v)
+ for(const [k,v] of Object.entries({action:'query',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:'10',gsrwhat:'text',prop:'imageinfo',iiprop:'url|mime|extmetadata',iiurlwidth:'960',iiextmetadatafilter:'Artist|LicenseShortName|LicenseUrl|AttributionRequired',format:'json',formatversion:'2'}))search.searchParams.set(k,v)
  if(page>1)search.searchParams.set("gsroffset",String((page-1)*10))
  if(alternate)search.searchParams.set("gsrsearch",query.replace(/\s+cocktail$/i,"")+" filetype:bitmap")
  const response=await fetch(search.href,{redirect:'manual',signal,headers:{Accept:'application/json','User-Agent':'MorgansKitchen/1.5.0 (https://github.com/Wolfmeistr4/Morgan-s-Kitchen; personal recipe reference lookup)'}})
@@ -422,7 +443,7 @@ async function searchPhotos(query,signal,alternate,photos,limit,add,page){
 
 }
 
-const publishers={extra:['brianlagerstrom.com','tastesbetterfromscratch.com','www.skinnytaste.com'],drinks:['www.cocktailcontessa.com','www.thecocktailproject.com'],meal:['www.budgetbytes.com','www.loveandlemons.com','www.acouplecooks.com','www.spendwithpennies.com'],cocktail:['www.acouplecooks.com','www.moodymixologist.com','www.gastronomblog.com']}
+const publishers={meal:['brianlagerstrom.com','tastesbetterfromscratch.com','www.budgetbytes.com','www.loveandlemons.com','www.acouplecooks.com','www.spendwithpennies.com'],cocktail:['www.acouplecooks.com','www.moodymixologist.com','www.gastronomblog.com']}
 async function searchPublishers(kind,phrase){
  const hosts=publishers[kind],signal=AbortSignal.timeout(5500)
  const answers=await Promise.allSettled(hosts.map(async host=>{
@@ -433,6 +454,7 @@ async function searchPublishers(kind,phrase){
   return rows.slice(0,6).flatMap(row=>{
    try{
     const page=allowed(row.link),title=recipeText(row.title.rendered).slice(0,160)
+    if(host==='brianlagerstrom.com'&&!/^\/recipes\/[a-z0-9-]+\/?$/i.test(page.pathname))return []
     return page.hostname===host&&page.pathname!=='/'&&title?[{title,url:page.href}]:[]
    }catch{return []}
   })
@@ -467,14 +489,11 @@ async function recipes(kind,phrase){
 const signal=()=>AbortSignal.timeout(10000)
 const cases=new Map([
  ['/brian',async()=>{
- const r=await fetch('https://brianlagerstrom.com/wp-json/wp/v2/search?search=chicken&per_page=6',{redirect:'manual'})
- const rows=r.ok?await r.json():[]
- return rows.map(x=>[x.subtype,new URL(x.url).pathname])}],
- ['/pages',async()=>Promise.all(['https://brianlagerstrom.com/recipes/chicken-piccata/','https://www.allrecipes.com/recipe/223042/chicken-parmesan/','https://www.allrecipes.com/search?q=chicken'].map(async address=>{
- try{const {html}=await load(new URL(address));return [html.includes('/recipe/'),extract(html).recipeIngredient.length]}catch{return null}
- }))],
- ['/extra',()=>recipes('extra','chicken')],
- ['/drinks',()=>recipes('drinks','gin')],
+ const {hits}=await searchPublishers('meal','chicken')
+ return Promise.all(hits.filter(h=>new URL(h.url).hostname==='brianlagerstrom.com').slice(0,3).map(async h=>{
+ const u=new URL(h.url)
+ try{const {html}=await load(u);const recipe=extract(html);return [u.pathname,recipe.recipeYield,recipe.recipeIngredient.length,recipe.recipeInstructions.length]}catch{return [u.pathname,'unreadable']}
+ }))}],
  ['/meal',()=>recipes('meal','chicken')],
  ['/cocktail',()=>recipes('cocktail','gin')],
  ['/openverse',async()=>({photos:(await openversePhotos('Aviation cocktail',2,signal(),[],1)).length})],
@@ -488,12 +507,12 @@ const recent=new Map()
 export default {async fetch(request){
  const {pathname,search}=new URL(request.url)
  if(request.method!=='GET'||search||(!cases.has(pathname)&&pathname!=='/'))return new Response(null,{status:404})
- if(pathname==='/')return Response.json({preview:'kitchen-search-05',checks:[...cases.keys()]})
+ if(pathname==='/')return Response.json({preview:'kitchen-search-06',checks:[...cases.keys()]})
  let entry=recent.get(pathname)
  if(!entry||Date.now()-entry.time>900000){
   const trace=[]
   const run=suite(async (url,opts)=>{
-   const item={host:new URL(url).host}
+   const item={host:new URL(url).host};if(new URL(url).pathname.includes('/uploads/'))item.variant=new URL(url).pathname.split('/').pop().slice(-55)
    trace.push(item)
    const r=await globalThis.fetch(url,opts)
    Object.assign(item,{status:r.status,type:r.headers.get('content-type'),size:r.headers.get('content-length')})
