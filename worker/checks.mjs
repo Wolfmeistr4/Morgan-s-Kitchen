@@ -1,3 +1,4 @@
+function suite(fetch){
 function linesOf(x){
  if(Array.isArray(x))return x.flatMap(linesOf)
  if(typeof x==='string')return x.split(/\n+/).map(s=>s.trim()).filter(Boolean)
@@ -411,7 +412,7 @@ async function searchPublishers(kind,phrase){
  return {hits,unavailable}
 }
 
-// Preview only. No caller-provided search terms, URLs, or credentials.
+// Preview only.
 async function recipes(kind,phrase){
  const {hits,unavailable}=await searchPublishers(kind,phrase)
  const result=[]
@@ -440,14 +441,25 @@ const cases=new Map([
  ['/commons',async()=>({photos:(await commonsPhotos('Aviation cocktail',2,signal(),1)).length})],
  ...['aviation','sazerac','gimlet'].map(name=>['/'+name,async()=>({publisher:'Liquor.com',photo:Boolean((await liquorPhoto(name,signal()))?.data)})])
 ])
+return cases
+}
+const cases=suite(globalThis.fetch)
 const recent=new Map()
 export default {async fetch(request){
  const {pathname,search}=new URL(request.url)
  if(request.method!=='GET'||search||(!cases.has(pathname)&&pathname!=='/'))return new Response(null,{status:404})
- if(pathname==='/')return Response.json({preview:'kitchen-search-01',checks:[...cases.keys()]})
+ if(pathname==='/')return Response.json({preview:'kitchen-search-02',checks:[...cases.keys()]})
  let entry=recent.get(pathname)
  if(!entry||Date.now()-entry.time>900000){
-  entry={time:Date.now(),value:cases.get(pathname)().catch(()=>({status:'unavailable'}))}
+  const trace=[]
+  const run=suite(async (url,opts)=>{
+   const item={host:new URL(url).host}
+   trace.push(item)
+   const r=await globalThis.fetch(url,opts)
+   Object.assign(item,{status:r.status,type:r.headers.get('content-type'),size:r.headers.get('content-length')})
+   return r
+  })
+  entry={time:Date.now(),value:run.get(pathname)().catch(()=>({status:'unavailable'})).then(result=>({result,trace}))}
   recent.set(pathname,entry)
  }
  return Response.json({check:pathname,time:entry.time,result:await entry.value})
