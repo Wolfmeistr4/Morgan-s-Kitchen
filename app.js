@@ -260,8 +260,8 @@ let version=(await r.text()).match(/Version ([0-9.]+)/)?.[1]
 if(!r.ok||!version)throw Error()
 let reg=await navigator.serviceWorker?.getRegistration()
 if(reg)await reg.update()
-msg.textContent='Installed 1.5.0 · Published '+version
-if(version!=='1.5.0'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
+msg.textContent='Installed 1.5.1 · Published '+version
+if(version!=='1.5.1'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
 }catch{msg.textContent='Could not check the server. Try again online.'}
 }
 
@@ -1752,7 +1752,7 @@ const publishedIndex={
  ['Spicy Thai Chicken Stir Fry','chicken|chili|soy','https://www.recipetineats.com/spicy-thai-chicken-stir-fry/'],
  ['Pad See Ew','rice noodles|chicken|soy','https://www.recipetineats.com/thai-stir-fried-noodles-pad-see-ew/'],
  ['Thai Chicken Fried Rice','rice|chicken|eggs','https://www.recipetineats.com/thai-chicken-fried-rice/'],
- ['Thai Basil Chicken Stir Fry','chicken|basil|chili','https://www.recipetineats.com/thai-basil-chicken-stir-fry/'],
+ ['Thai Basil Chicken Stir Fry','thai|chicken|basil|chili|spicy|stir fry','https://www.recipetineats.com/thai-basil-chicken-stir-fry/'],
  ['Poached Salmon','salmon|lemon|dill','https://www.inspiredtaste.net/62754/poached-salmon/'],
  ['Fettuccine Alfredo','pasta|butter|parmesan','https://www.inspiredtaste.net/73150/fettuccine-alfredo-recipe/']
  ],
@@ -1781,10 +1781,38 @@ const publishedIndex={
 }
 const sourceModes=['Prefer published recipes','Published recipes only','AI-generated only']
 function sourceMode(){const value=localStorage.getItem('mk-recipe-source');return sourceModes.includes(value)?value:sourceModes[0]}
-function publishedTerms(q){return (norm(q).match(/[a-z]{3,}/g)||[]).filter(x=>!['surprise','something','new','recipe','meal','cocktail','drink','make','with','using','want','like','the','for','please','dinner','lunch','breakfast','tasty','delicious','easy','good','simple','something','and','that','have','some','tonight','today','morgan','can','what','minutes','under','quick','from','ingredients','hand','use'].includes(x))}
+const publishedFiller=new Set('hey hi hello you your suggest suggesting recommend recommendation recommendations please could would should give tell show provide provide me it any some try find link links website site source published actual real using use want like the for recipe recipes make with and that have can what would minutes minute mins min under within max less than most around about until time cook cooking request sounds savory savoury tasty delicious easy good simple something surprise new dinner lunch breakfast dish dishes meal meals cocktail cocktails beverage drink drinks tonight today morgan quick from ingredients hand only after clean cleanup leftovers leftover'.split(' '))
+function publishedText(s){
+ return norm(s).normalize('NFKD').replace(/\p{M}/gu,'').replace(/[’']/g,'')
+  .replace(/\bbirds?[- ]eye(?: peppers?)?(?: chill?i(?:es|s)?)?\b/g,'chili')
+  .replace(/\bchill?i(?:es|s)?\b/g,'chili')
+}
+function publishedTerms(q){
+ return [...new Set((publishedText(q).match(/[a-z]{3,}/g)||[]).filter(x=>!publishedFiller.has(x)))].slice(0,24)
+}
 function publishedMatch(text,term){
- // Avoid matching gin in ginger, or rum in crumbs.
- return term.length>3?text.includes(term):text.split(/[^a-z0-9]+/).some(w=>w===term||w===term+'s')
+ return publishedText(text).split(/[^a-z0-9]+/).some(w=>w===term||w===term+'s'||term===w+'s')
+}
+function publishedHint(kind,q){
+ const terms=publishedTerms(q)
+ if(terms.length){
+  // Keep the meaningful cuisine and ingredient words, not the greeting or instructions.
+  const generic=new Set(['spicy','hot','mild','sweet','green','red','fresh','something'])
+  const core=terms.filter(t=>!generic.has(t))
+  return (core.length?core:terms).slice(0,4).join(' ').slice(0,80)
+ }
+ const stock=state.inventory.filter(i=>i.qty>0&&(!i.expiry||i.expiry>=today())&&(kind==='meal'?!i.bottle:knownBottle(i.name)))
+ const stapleLike=i=>staple(i)||/^(?:water|ice|salt|oil|pepper|flour|sugar)$/i.test(i.name)
+ const featured=stock.find(i=>!stapleLike(i))
+ return featured?.name?.slice(0,80)||''
+}
+function publishedPool(live,curated){
+ const pages=[]
+ // Reserve a place for a known source even if a broad publisher query returns many weak links.
+ for(let i=0;i<Math.max(live.length,curated.length)&&pages.length<6;i++){
+  for(const u of [curated[i],live[i]])if(u&&!pages.includes(u)&&pages.length<6)pages.push(u)
+ }
+ return pages
 }
 function publishedLinks(kind,q){
  const terms=publishedTerms(q),p=tasteProfile(), learned=learningEnabled()?learnedProfile(kind):[]
@@ -1841,7 +1869,7 @@ function parsePublished(kind,r,address){
 async function liveLinks(kind,q,notes,search){
  if(typeof prompt!=='function')return []
  const sites=kind==='meal'?'Brian Lagerstrom, Tastes Better From Scratch, Budget Bytes, Love and Lemons, A Couple Cooks and Spend With Pennies':'A Couple Cooks, Moody Mixologist and Gastronom'
- const hint=publishedTerms(q).slice(0,3).join(' ')||state.inventory.find(i=>i.qty>0&&(!i.expiry||i.expiry>=today())&&(kind==='meal'||knownBottle(i.name)))?.name||''
+ const hint=publishedHint(kind,q)
  const phrase=prompt('Search '+sites+' for published recipes. Only these words go to their search services. Cancel to use the built-in directory only.',hint)?.trim()
  if(!phrase)return []
  search.words=phrase
@@ -1874,7 +1902,11 @@ async function findPublished(kind,urls,q,only,notes=[]){
   const limit=norm(q).match(/(?:under|within|less than|at most|max)\s+(\d+)\s*(?:min|minutes)/)
   if(kind==='meal'&&limit&&(!d.minutes||d.minutes>Number(limit[1])))throw Error('Too long.')
   const relevance=terms.filter(t=>publishedMatch(hay,t)).length
-  if(only&&gaps.length||terms.length&&!relevance||fit<=-20)throw Error('Not a good match.')
+  if(only&&gaps.length)throw Error('Some required ingredients could not be verified in your pantry.')
+  if(terms.length&&!relevance||fit<=-20)throw Error('Not a good match.')
+  const matched=parts.filter(i=>terms.some(t=>publishedMatch(i.name,t))).slice(0,3).map(i=>i.name
+   .replace(/\s*\(,.*$/,'').replace(/\s*,.+$/,'').trim())
+  if(matched.length)idea.why='Works with '+matched.join(', ')+'. '+idea.why
   if(!terms.length&&gaps.length===parts.length)throw Error('No ingredients match.')
   const learned=learningEnabled()?learnedFit(kind,d,learnedProfile(kind)):0
   return {idea,score:relevance*15+(parts.length-gaps.length)/parts.length*18-gaps.length*2+fit+learned}
@@ -1916,14 +1948,16 @@ async function sendAI(){
   if(prefer){
    out.textContent='Checking published recipes…'
    const notes=[],search={words:q},links=await liveLinks(kind,q,notes,search)
-   const lookup=search.words+' '+(q.match(/(?:under|within|less than|at most|max)\s+\d+\s*min(?:utes)?/i)?.[0]||'')
+   const lookup=search.words===q?q:q+' '+search.words
    if(rev!==aiContextRev||out!==$('aiReply'))return
-   const pool=[...new Set([...links,...publishedLinks(kind,lookup)])].slice(0,6)
+   const pool=publishedPool(links,publishedLinks(kind,lookup))
    let idea=await findPublished(kind,pool.slice(0,3),lookup,only,notes)
    if(!idea&&pool.length>3&&rev===aiContextRev&&out===$('aiReply'))idea=await findPublished(kind,pool.slice(3),lookup,only,notes)
    if(!aiOn()||out!==$('aiReply')||rev!==aiContextRev)return
    if(idea){showIdea(idea,out,q);return}
-   const reason='No suitable published recipe found. '+(notes.slice(0,4).join(' ')||'Try another ingredient.')
+   const pantryBlocked=notes.includes('Some required ingredients could not be verified in your pantry.')
+   const reason='No suitable published recipe found. '+(only&&pantryBlocked?'Try turning off “Only use ingredients on hand” to see recipes with ingredients to check or buy. ':'' )+
+    (notes.filter(n=>!pantryBlocked||n!=='Some required ingredients could not be verified in your pantry.').slice(0,3).join(' ')||'Try a dish name or main ingredient.')
    if(mode===sourceModes[1]||!confirm(reason+' Generate an AI fallback using your AI credits?'))throw Error(reason)
    out.textContent='Looking for other published recipes or an AI fallback…'
   }
@@ -2004,7 +2038,7 @@ if(screen==='Meal Planner')h=calendar();
 if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}<label class="mkCheck"><input type="checkbox" name="shoppingOnly"> Shopping only · skip inventory</label><div class="amountFields">${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div><span class="stapleNote" hidden>Buy as needed · no quantity</span></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span>${i.shoppingOnly?`<p>Shopping only · ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:(i.bottle||stocked(i.name))?`<form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:`<p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>`}${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
 if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
 if(screen==='Ask Morgan'){const learned=learningEnabled()?learnedProfile('meal'):[];let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),rating=mealScore(r)||3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10+learnedFit('meal',r,learned)}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${aiPanel()}${ideaPanel()}${tasteSettings()}${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel">${photoFigure(r)}<h2>${esc(r.name)}</h2>${sourceHTML(r)}<p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
-if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${tasteSettings()}${learningSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.5.0</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your kitchen data, recipe photos, taste profile and feedback. Keep the file private. Sharing choices and credentials stay on this device.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').classList.toggle('settingsPage',screen==='Settings');$('main').innerHTML=h;if(screen==='My Recipes'){initPhotoEditor('recipePhotoEditor',recipe(editRecipe)?.photo);$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1'}if(screen==='Ask Morgan'&&discovered)initPhotoEditor('ideaPhotoEditor',discovered.draft.photo);if(screen==='Shopping List')refreshCart();
+if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${tasteSettings()}${learningSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.5.1</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your kitchen data, recipe photos, taste profile and feedback. Keep the file private. Sharing choices and credentials stay on this device.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').classList.toggle('settingsPage',screen==='Settings');$('main').innerHTML=h;if(screen==='My Recipes'){initPhotoEditor('recipePhotoEditor',recipe(editRecipe)?.photo);$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1'}if(screen==='Ask Morgan'&&discovered)initPhotoEditor('ideaPhotoEditor',discovered.draft.photo);if(screen==='Shopping List')refreshCart();
 if(screen==='Settings')controlAI('status')
 bindGroups()
 for(let f of document.querySelectorAll('form#ingredient,form#manual')){
