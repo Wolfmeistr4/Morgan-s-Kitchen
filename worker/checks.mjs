@@ -329,8 +329,8 @@ async function couplePhoto(query,signal){
  const slug=cocktailSlug(query)
  if(!slug||slug.length>80)return null
  const host='www.acouplecooks.com'
- const key=value=>cocktailSlug(value).replace(/^(?:classic|best|the-best)-/,'')
- for(const suffix of [slug,slug+'-cocktail']){
+ const key=value=>cocktailSlug(value).replace(/^how-to-make-a-/,'').replace(/^(?:classic|best|the-best)-/,'').replace(/^gin-gimlet$/,'gimlet')
+ for(const suffix of (key(slug)==='gimlet'?['gin-gimlet-cocktail']:[slug,slug+'-cocktail'])){
   if(signal.aborted)break
   try{
    const {html,url}=await load(new URL('https://'+host+'/'+suffix+'/'),{signal,hostCheck:u=>u.hostname===host&&/^\/[a-z0-9-]+\/?$/.test(u.pathname)})
@@ -479,7 +479,7 @@ const recent=new Map()
 export default {async fetch(request){
  const {pathname,search}=new URL(request.url)
  if(request.method!=='GET'||search||(!cases.has(pathname)&&pathname!=='/'))return new Response(null,{status:404})
- if(pathname==='/')return Response.json({preview:'kitchen-search-03',checks:[...cases.keys()]})
+ if(pathname==='/')return Response.json({preview:'kitchen-search-04',checks:[...cases.keys()]})
  let entry=recent.get(pathname)
  if(!entry||Date.now()-entry.time>900000){
   const trace=[]
