@@ -1,5 +1,5 @@
-const root=self.registration.scope,prefix='mk:'+root+':',cache=prefix+'146'
-const assets=['index.html','app.js?v=146','style.css?v=146','manifest.webmanifest','icon-192.png','icon-512.png'].map(p=>new URL(p,root).href)
+const root=self.registration.scope,prefix='mk:'+root+':',cache=prefix+'147'
+const assets=['index.html','app.js?v=147','style.css?v=147','manifest.webmanifest','icon-192.png','icon-512.png'].map(p=>new URL(p,root).href)
 self.addEventListener('install',e=>e.waitUntil((async()=>{
  const c=await caches.open(cache)
  await c.addAll(assets.map(url=>new Request(url,{cache:'reload'})))

@@ -1,6 +1,6 @@
 const vm=require('vm'),fs=require('fs'),assert=require('assert')
 const storage=new Map([['mk-host','https://test.example.workers.dev'],['mk-key','a'.repeat(32)],['mk-ai','on']]),els={}
-const ctx={URL,TextEncoder,AbortSignal,assert,crypto:require('crypto').webcrypto,structuredClone,console,document:{querySelectorAll:()=>[],getElementById:id=>els[id]??={}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}}
+const ctx={confirm:()=>true,URL,TextEncoder,AbortSignal,assert,crypto:require('crypto').webcrypto,structuredClone,console,document:{querySelectorAll:()=>[],getElementById:id=>els[id]??={}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}}
 vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[0]+`
 ;(async()=>{
  state=blank();state.inventory=[{id:'a',name:'chicken',qty:2,unit:'lb',expiry:''},{id:'b',name:'rice',qty:2,unit:'cup',expiry:''}]
@@ -10,7 +10,7 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  assert(aiPanel().includes('Published recipes only'))
  const base={name:'Published chicken rice',recipeIngredient:['1 lb chicken','1 cup rice'],recipeInstructions:['Cook until done.'],recipeYield:'2 servings',totalTime:'PT25M',recipeCategory:'Dinner',tool:[]}
  let web=0,ai=0,scenario='web'
- const fallback={name:'Original chicken',minutes:8,servings:1,tags:[],equipment:[],ingredients:[{name:'chicken',qty:0.25,unit:'lb'},{name:'rice',qty:1,unit:'cup'}],steps:['Simmer until done.'],garnish:'',why:'Stock match',sourceCandidates:['https://www.budgetbytes.com/other-chicken/']}
+ const fallback={name:'Original chicken',minutes:8,servings:1,tags:[],equipment:[],ingredients:[{name:'chicken',qty:0.25,unit:'lb'},{name:'rice',qty:1,unit:'cup'}],steps:['Simmer until done.'],garnish:'',why:'Stock match',sourceCandidates:['https://www.new-publisher.org/other-chicken/']}
  fetch=async(url,req)=>{
   if(url.endsWith('/import')){
    web++;assert(!req.body);assert(req.headers['X-Recipe-URL'].startsWith('https://'));assert(!req.headers['X-Recipe-URL'].includes('?'))
@@ -26,7 +26,7 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  assert(ideaCard().includes('Published recipe ·'));assert(ideaCard().includes('rel="noopener noreferrer"'))
  await saveIdea();assert.equal(state.recipes.at(-1).source.kind,'web');assert(valid(backupState()))
  scenario='lead';$('aiText').value='chicken';await sendAI()
- assert.equal(ai,1);assert.equal(discovered.draft.source.kind,'web');assert.equal(discovered.draft.source.label,'budgetbytes.com')
+ assert.equal(ai,1);assert.equal(discovered.draft.source.kind,'web');assert.equal(discovered.draft.source.label,'new-publisher.org')
  scenario='none';$('aiText').value='chicken';await sendAI()
  assert.equal(ai,2);assert.equal(discovered.draft.source.kind,'ai');assert(ideaCard().includes('AI-generated'))
  localStorage.setItem('mk-recipe-source','Published recipes only');$('aiText').value='chicken';await sendAI()
@@ -38,5 +38,14 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  assert.equal(cocktail.draft.items[0].qty,45);assert.equal(cocktail.draft.items[2].unit,'dash');assert.equal(cocktail.draft.garnish,'lime')
  assert(!validSource({kind:'web',label:'bad',url:'javascript:alert(1)'}))
  assert.equal(sourceText({}),'Source not recorded')
+ const seasoned=parsePublished('meal',{...base,name:'Seasoned rice',recipeIngredient:['1 cup rice','Kosher salt']},'https://new-publisher.org/seasoned')
+ assert.equal(seasoned.draft.ingredients[1].qty,null)
+ assert.equal(ideaGaps('meal',seasoned.draft)[0].name,'Kosher salt')
+ const draftForm=$('recipe')
+ Object.assign(draftForm,{dataset:{dirty:'1'},isConnected:true,elements:{},recipeSource:{kind:'manual',label:'Mine',url:''}})
+ $('recipeCopy').value='';$('recipeURL').value='https://new-publisher.org/missing';$('pageFile').files=[]
+ const unchanged=JSON.stringify(draftForm),button={}
+ await readRecipe(button)
+ assert.equal(JSON.stringify(draftForm),unchanged);assert.equal(button.disabled,false);assert($('importMsg').textContent.includes('pasting'))
  console.log('Published-first, bounded verification, dynamic leads, source modes, zero-credit success, fallback, quantities, safe source link, privacy and backup passed')
 })()`,ctx)

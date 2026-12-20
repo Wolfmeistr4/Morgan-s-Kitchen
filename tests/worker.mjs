@@ -23,7 +23,7 @@ target='https://joyfoodsunshine.com/test'
 global.fetch=async()=>{calls++;return Response.redirect('https://other.example')}
 assert.equal((await request()).status,502);assert.equal(calls,2)
 for(const html of ['<p>no recipe</p>','x'.repeat(3000001)]){
- global.fetch=async()=>page(html);assert.equal((await request()).status,502)
+ global.fetch=async()=>page(html);assert.equal((await request()).status,html.startsWith("<")?424:502)
 }
 global.fetch=async()=>page('<h1>Tea</h1><p>Ingredients</p><li>1 cup water</li><p>Instructions</p><li>Boil.</li>')
 assert.equal((await (await request()).json()).name,'Tea')
@@ -74,3 +74,39 @@ license='All rights reserved'
 assert.equal((await(await photoReq()).json()).photo,null)
 assert.equal(referenceCalls,3)
 console.log('Photo import and opt-in reference lookup: authentication, safe hosts, license, size limits, redirects and fallbacks passed')
+target='https://www.saltandlavender.com/example/'
+global.fetch=async()=>page('<h1>Example</h1><li class="wprm-recipe-ingredient"><span>1</span> cup rice</li><li class="wprm-recipe-ingredient">Kosher salt</li><div class="wprm-recipe-instruction-text">Season.</div>')
+const imported=await (await request()).json()
+assert.deepEqual(imported.recipeIngredient,['1 cup rice','Kosher salt'])
+assert.deepEqual(imported.recipeInstructions,['Season.'])
+let searches=0
+global.fetch=async(url,opt)=>{
+ assert(!opt.headers.Authorization)
+ if(url.startsWith('https://upload.wikimedia.org/'))return new Response(png,{headers:{'Content-Type':'image/png'}})
+ const params=new URL(url).searchParams
+ assert.equal(params.get('gsrlimit'),'10')
+ if(++searches===1)return Response.json({query:{pages:[]}})
+ assert.equal(params.get('gsrsearch'),'Example filetype:bitmap')
+ return Response.json({query:{pages:[{},{},{},{imageinfo:[{url:'https://upload.wikimedia.org/drink.png',descriptionurl:'https://commons.wikimedia.org/wiki/File:Drink.png',extmetadata:{Artist:{value:'Photographer'},LicenseShortName:{value:'CC BY-SA 2.5'},LicenseUrl:{value:'//creativecommons.org/licenses/by-sa/2.5/'}}}]}]}})
+}
+assert.equal((await(await photoReq('Example cocktail')).json()).photo.credit,'Photographer')
+console.log('Additional publisher, card markup, cocktail fallback and attribution passed')
+target='https://tastesbetterfromscratch.com/creamy-tomato-and-spinach-tortellini-soup/'
+global.fetch=async url=>{
+ assert.equal(url,target)
+ return page('<script type="application/ld+json">'+JSON.stringify({'@graph':[{'@type':'Recipe',name:'Creamy Tortellini Soup',recipeYield:['4'],totalTime:'PT25M',recipeIngredient:['½ teaspoon dried basil','Salt, to taste'],recipeInstructions:[{text:'Season.'}]}]})+'</script>')
+}
+const soup=await (await request()).json()
+assert.equal(soup.sourceUrl,target);assert.equal(soup.recipeYield,'4');assert.equal(soup.recipeIngredient.length,2)
+for(const [name,file,author] of [['Sazerac','SazeracCocktail.jpg','Gtandersson'],['Aviation','Aviation_(8711278074).jpg','Adrian Scottow'],['Gimlet','A_Gimlet_cocktail_(Isla_Holbox).jpg','Bruno Rijsman']]){
+ global.fetch=async(url,opts)=>{
+  assert.equal(new URL(url).hostname,'thumb.wikimedia.org')
+  assert(url.endsWith(file));assert(!opts.headers.Authorization)
+  return new Response(png,{headers:{'Content-Type':'image/png'}})
+ }
+ for(const q of [name,name+' cocktail']){
+  const pic=(await(await photoReq(q)).json()).photo
+  assert.equal(pic.credit,author);assert(pic.link.endsWith(file));assert(pic.licenseLink.startsWith('https://creativecommons.org/'))
+ }
+}
+console.log('Publisher and exact cocktail references passed')

@@ -3,6 +3,7 @@
   "main": "import.mjs",
   "compatibility_date": "2025-12-01",
   "workers_dev": true,
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "vars": {
     "APP_ORIGIN": "https://wolfmeistr4.github.io"
   },
