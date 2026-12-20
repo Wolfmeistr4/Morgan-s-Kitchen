@@ -1,6 +1,7 @@
 {
  "name":"morgans-kitchen-api",
  "main":"checks.mjs",
+ "previews":{},
  "compatibility_date":"2025-12-01",
  "compatibility_flags":["global_fetch_strictly_public"]
 }
