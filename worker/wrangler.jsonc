@@ -1,33 +1,6 @@
 {
-  "name": "morgans-kitchen-api",
-  "main": "import.mjs",
-  "compatibility_date": "2025-12-01",
-  "workers_dev": true,
-  "compatibility_flags": ["global_fetch_strictly_public"],
-  "vars": {
-    "APP_ORIGIN": "https://wolfmeistr4.github.io"
-  },
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "BUDGET",
-        "class_name": "Budget"
-      }
-    ]
-  },
-  "migrations": [
-    {
-      "tag": "budget-v1",
-      "new_sqlite_classes": [
-        "Budget"
-      ]
-    }
-  ],
-  "oidc_tokens": [
-    {
-      "binding": "OPENAI_IDENTITY",
-      "audience": "https://api.openai.com/v1",
-      "alg": "RS256"
-    }
-  ]
+ "name":"morgans-kitchen-api",
+ "main":"checks.mjs",
+ "compatibility_date":"2025-12-01",
+ "compatibility_flags":["global_fetch_strictly_public"]
 }
