@@ -7,7 +7,7 @@ function canonical(n,u,q){let [dim,f]=factors[u]||[u,1];return {key:key(n,dim),q
 function needs(entries){let m={};for(let {recipe:r,servings:s} of entries){if(!r)continue;for(let i of r.ingredients){if(i.qty===null)continue;let c=canonical(i.name,i.unit,i.qty*s/r.servings);if(!m[c.key])m[c.key]={name:i.name,unit:i.unit,qty:0};m[c.key].qty+=c.qty/canonical(i.name,m[c.key].unit,1).f;}}return Object.values(m)}
 function missing(entries){return needs(entries).map(i=>({...i,qty:Math.ceil(Math.max(0,i.qty-amount(i.name,i.unit)-1e-9)*1000)/1000})).filter(i=>i.qty>0)}
 function deduct(inv,items){for(let i of items){if(amount(i.name,i.unit,inv)===Infinity)continue;let c=canonical(i.name,i.unit,i.qty),left=c.qty;for(let lot of inv.filter(x=>canonical(x.name,x.unit,1).key===c.key&&(!x.expiry||x.expiry>=today())).sort((a,b)=>(a.expiry||'9999').localeCompare(b.expiry||'9999'))){let f=canonical(lot.name,lot.unit,1).f,take=Math.min(left,lot.qty*f);lot.qty=Math.round((lot.qty-take/f)*1e9)/1e9;left-=take;}}return inv.filter(i=>i.qty>0)}
-function openDB(){return new Promise((resolve,reject)=>{let r=indexedDB.open('morgans-kitchen',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}function read(){return new Promise((resolve,reject)=>{let r=db.transaction('data').objectStore('data').get('state');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}function write(s){return new Promise((resolve,reject)=>{let t=db.transaction('data','readwrite');t.objectStore('data').put(s,'state');t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}let pendingState=null;async function commit(fn){if(busy)return;busy=true;try{let next=structuredClone(state);fn(next);pendingState=next;await write(next);state=next;render()}catch(e){alert('Could not save: '+e.message)}finally{pendingState=null;busy=false}}
+function openDB(){return new Promise((resolve,reject)=>{let r=indexedDB.open('morgans-kitchen',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}function read(){return new Promise((resolve,reject)=>{let r=db.transaction('data').objectStore('data').get('state');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}function write(s){return new Promise((resolve,reject)=>{let t=db.transaction('data','readwrite');t.objectStore('data').put(s,'state');t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}let pendingState=null;async function commit(fn,after=render){if(busy)return;busy=true;try{let next=structuredClone(state);fn(next);pendingState=next;await write(next);state=next;after()}catch(e){alert('Could not save: '+e.message)}finally{pendingState=null;busy=false}}
 const tabs=['Dashboard','My Kitchen','My Recipes','My Bar','Meal Planner','Shopping List','Meal History','Ask Morgan','Settings'];function go(s){barMessage='';query="";scope="All dates";screen=s;editItem=null;editRecipe=null;render()}function btn(label,action,cls='secondary'){return `<button class="${cls}" data-action="${esc(action)}">${esc(label)}</button>`}function opts(a,v){return a.map(x=>`<option ${x===v?'selected':''}>${esc(x)}</option>`).join('')}function field(n,l,v='',type='text',extra=''){return `<label for="${n}">${l}</label><input id="${n}" name="${n}" type="${type}" value="${esc(v)}" ${extra}>`}function form(id,body,label='Save'){return `<form id="${id}" class="panel">${body}<button>${label}</button></form>`}function recipe(id){return state.recipes.find(r=>r.id===id)}function planEntries(){return Object.entries(state.plan).filter(([k,v])=>k.slice(0,10)>=week&&k.slice(0,10)<=offset(week,6)&&!v.done&&recipe(v.id)).map(([k,v])=>({recipe:recipe(v.id),servings:v.servings}))}function listRows(){return [...missing(planEntries()).map(i=>({...i,id:'auto:'+canonical(i.name,i.unit,1).key})),...state.manual.filter(i=>!i.done).map(i=>({...i,id:i.id}))]}
 
 const groups=['Produce','Meat & seafood','Dairy & eggs','Grains & bread','Other','Pantry staples'];
@@ -36,9 +36,61 @@ function due(d){
 let n=Math.round((Date.parse(d)-Date.parse(today()))/86400000);
 return ` <span class="due ${n<0?'past':n<=3?'soon':''}">${n<0?'Expired · '+fmt(d):n===0?'Due today':n===1?'Due tomorrow':n<=3?'Due in '+n+' days':'Due '+fmt(d)}</span>`
 }
+function validRating(n){return Number.isInteger(n)&&n>=1&&n<=5}
+function setRecipeRating(r,value){
+ if(value===''){delete r.rating;return}
+ if(!validRating(Number(value)))throw Error('Choose one to five stars.')
+ r.rating=Number(value)
+}
+// Collapse older per-meal ratings into one current rating. Prefer an explicit
+// recipe rating (including the unreleased draft's pastRating), otherwise keep
+// the latest dated rated cook; ties use log order. Legacy name matches are
+// accepted only for uniquely named recipes with no ID-linked rating.
+function migrateMealRatings(s){
+ const byId=new Map(),byName=new Map(),nameCounts=new Map()
+ const add=(map,key,h)=>{
+  const old=map.get(key)
+  if(!old||String(h.date||'')>=String(old.date||''))map.set(key,h)
+ }
+ for(const r of s.recipes){const key=ideaKey(r.name);nameCounts.set(key,(nameCounts.get(key)||0)+1)}
+ for(const h of s.history)if(validRating(h.rating)){
+  if(h.recipeId)add(byId,h.recipeId,h)
+  else add(byName,ideaKey(h.name),h)
+ }
+ for(const r of s.recipes){
+  const name=ideaKey(r.name),latest=byId.get(r.id)||(nameCounts.get(name)===1?byName.get(name):null)
+  if(!validRating(r.rating)){
+   const score=validRating(r.pastRating)?r.pastRating:latest?.rating
+   if(validRating(score))r.rating=score
+   else delete r.rating
+  }
+  delete r.pastRating
+ }
+ for(const h of s.history)delete h.rating
+ return s
+}
+function mealScore(r){return validRating(r.rating)?r.rating:0}
 function starsFor(r){
-let h=state.history.filter(i=>i.recipeId===r.id);
-return h.length?'★ '+(h.reduce((x,i)=>x+i.rating,0)/h.length).toFixed(1):'Unrated'
+ const score=mealScore(r)
+ return score?'★ '+score+'/5':'Unrated'
+}
+function ratingPicker(r,immediate=false){
+ return `<label class="ratingPicker">Rating<select ${immediate?'data-recipe="'+esc(r.id)+'" onchange="rateRecipe(this)"':'name="rating"'} aria-label="Rating for ${esc(r.name||'this recipe')}"><option value="">${r.rating?'Clear rating':'Unrated'}</option>${[1,2,3,4,5].map(n=>'<option value="'+n+'" '+(n===r.rating?'selected':'')+'>'+n+' '+'★'.repeat(n)+'</option>').join('')}</select></label>`
+}
+async function rateRecipe(el){
+ const id=el.dataset.recipe,r=recipe(id)
+ if(!r)return
+ if(busy){el.value=r.rating||'';return}
+ const value=el.value,box=el.closest('.ratingBox'),status=box.querySelector('.ratingStatus')
+ el.disabled=true
+ let saved=false
+ await commit(s=>setRecipeRating(s.recipes.find(x=>x.id===id),value),()=>{saved=true})
+ el.disabled=false
+ const updated=recipe(id)
+ el.value=updated.rating||''
+ el.options[0].textContent=updated.rating?'Clear rating':'Unrated'
+ status.textContent=saved?(value?'Rating saved':'Rating cleared'):'Rating not saved'
+ if(saved&&editRecipe===id&&$('recipe')?.elements?.rating)$('recipe').elements.rating.value=value
 }
 function filterCards(q){
 let count=0;
@@ -191,8 +243,8 @@ let version=(await r.text()).match(/Version ([0-9.]+)/)?.[1]
 if(!r.ok||!version)throw Error()
 let reg=await navigator.serviceWorker?.getRegistration()
 if(reg)await reg.update()
-msg.textContent='Installed 1.4.7 · Published '+version
-if(version!=='1.4.7'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
+msg.textContent='Installed 1.4.8 · Published '+version
+if(version!=='1.4.8'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
 }catch{msg.textContent='Could not check the server. Try again online.'}
 }
 
@@ -389,23 +441,29 @@ function photoThumb(r){
  const p=r?.photo
  return p&&validPhoto(p)?'<img class="photoThumb" loading="lazy" decoding="async" src="'+esc(p.data)+'" alt="">':''
 }
-function photoFigure(r,style=''){
+function publisherReference(p){
+ try{const u=new URL(p?.link);return p.kind==='reference'&&!p.license&&safePhotoLink(p.link)&&['liquor.com','www.liquor.com'].includes(u.hostname)&&(/^\/recipes\/[a-z0-9-]+\/?$/.test(u.pathname)||/^\/[a-z0-9-]+-\d+\/?$/.test(u.pathname))&&p.credit.startsWith('Liquor.com')}catch{return false}
+}
+function photoFigure(r,style='',showCredit=true){
  const p=r?.photo
  if(!p||!validPhoto(p))return ''
- const attribution=p.kind==='personal'?'My photo':p.kind==='source'?'Source recipe photo':'Reference image · may differ from this recipe'
+ const attribution=p.kind==='personal'?'My photo':p.kind==='source'?'Source recipe photo':publisherReference(p)?'Publisher reference photo · rights not verified · personal use only':'Reference image · may differ from this recipe'
  const link=p.link&&safePhotoLink(p.link)?'<a href="'+esc(p.link)+'" target="_blank" rel="noopener noreferrer">'+esc(p.credit||'Image source')+'</a>':esc(p.credit)
  const license=p.licenseLink&&safePhotoLink(p.licenseLink)?'<a href="'+esc(p.licenseLink)+'" target="_blank" rel="noopener noreferrer">'+esc(p.license)+'</a>':esc(p.license)
- return `<figure class="recipePhoto ${style}"><img loading="lazy" decoding="async" src="${esc(p.data)}" alt="${esc((p.kind==='reference'?'Reference image for ':'Photo of ')+r.name)}"><figcaption>${attribution}${link?' · '+link:''}${license?' · '+license:''}</figcaption></figure>`
+ return `<figure class="recipePhoto ${style}"><img loading="lazy" decoding="async" src="${esc(p.data)}" alt="${esc((p.kind==='reference'?'Reference image for ':'Photo of ')+r.name)}">${showCredit?'<figcaption>'+attribution+(link?' · '+link:'')+(license?' · '+license:'')+'</figcaption>':''}</figure>`
 }
 function photoEditor(photo,id){
+ const cocktail=id==='mixPhotoEditor'||(id==='ideaPhotoEditor'&&discovered?.kind==='cocktail')
  return `<div class="photoEditor" id="${id}"><div class="photoPreview">${photoFigure({name:'Recipe',photo})}</div>
  <label class="photoPicker">${photo?'Replace photo':'Add photo (optional)'}<input type="file" accept="image/*" onchange="pickPhoto(this)"></label>
  <button type="button" class="secondary" onclick="removePhoto(this)" ${photo?'':'hidden'}>Remove photo</button>
- <button type="button" class="secondary" onclick="findReferencePhoto(this)">Find reference photo</button>
+ <label>Photo search source<select class="photoSource"><option value="all">${cocktail?'All sources (Liquor.com first)':'All sources (Wikimedia + Openverse)'}</option>${cocktail?'<option value="liquor">Liquor.com only</option>':''}<option value="openverse">Openverse (Flickr and other collections)</option><option value="commons">Wikimedia Commons</option></select></label>
+ <button type="button" class="secondary" onclick="findReferencePhoto(this)">Find reference photos</button>
+ <div class="photoChoices" hidden></div>
  <small class="photoStatus" role="status">Photos stay on this device and in private backups.</small></div>`
 }
 function storeEditorPhoto(el,photo){
- el.photo=validPhoto(photo)?photo:null;el.candidate=null
+ el.photo=validPhoto(photo)?photo:null;clearChoices(el)
  el.querySelector('.photoPreview').innerHTML=photoFigure({name:'Recipe',photo:el.photo})
  el.querySelector('button').hidden=!el.photo
  el.closest('form')?.setAttribute('data-dirty','1')
@@ -430,7 +488,7 @@ async function photoFromFile(file){
 async function pickPhoto(input){
  const file=input.files?.[0];if(!file)return
  const el=input.closest('.photoEditor'),rev=el.photoRev=(el.photoRev||0)+1,status=el.querySelector('.photoStatus')
- status.textContent='Preparing photo…';el.photoBusy=true
+ clearChoices(el);status.textContent='Preparing photo…';el.photoBusy=true
  try{
   const p=await photoFromFile(file)
   if(!el.isConnected||rev!==el.photoRev)return
@@ -442,37 +500,56 @@ async function findReferencePhoto(btn){
  const el=btn.closest('.photoEditor'),status=el.querySelector('.photoStatus')
  const form=el.closest('form'),suggested=el.id==='ideaPhotoEditor'?discovered?.draft.name:form?.elements.namedItem('name')?.value||form?.elements.namedItem('title')?.value
  const cocktail=el.id==='mixPhotoEditor'||(el.id==='ideaPhotoEditor'&&discovered?.kind==='cocktail')
- const q=prompt('Find a free reference photo on Wikimedia Commons. Only the search phrase you enter is shared with Commons; it may not depict the exact recipe. Enter a dish or drink name.',cocktail&&suggested&&!/cocktail/i.test(suggested)?suggested+' cocktail':suggested||'')
+ const source=el.querySelector('.photoSource')?.value||'all'
+ const provider=({all:cocktail?'Liquor.com first, then Wikimedia Commons and Openverse':'Wikimedia Commons and Openverse',liquor:'Liquor.com',commons:'Wikimedia Commons',openverse:'Openverse (Flickr and other collections)'})[source]||'the selected photo service'
+ const q=prompt('Find a reference photo using '+provider+'. Only the search phrase you enter is shared with the selected search service(s); the photo may not depict the exact recipe.'+((source==='liquor'||(source==='all'&&cocktail))?' Publisher photos are for your private reference; reuse rights are not verified.':'')+' Enter a dish or drink name.',cocktail&&suggested&&!/cocktail/i.test(suggested)?suggested+' cocktail':suggested||'')
  if(q===null||!q.trim())return
  const phrase=q.trim()
  if(phrase.length>100){status.textContent='Enter a shorter name.';return}
  const host=localStorage.getItem('mk-host'),token=localStorage.getItem('mk-key')
  if(!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(host)||!token){status.textContent='Connect your recipe importer in Settings first.';return}
  const rev=el.photoRev=(el.photoRev||0)+1
- btn.disabled=true;el.photoBusy=true;status.textContent='Looking for a licensed reference photo…'
+ clearChoices(el);btn.disabled=true;el.photoBusy=true;status.textContent='Looking for reference photos…'
  try{
-  const response=await fetch(host+'/photo',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token},body:phrase,credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)})
-  if(!response.ok)throw Error(({401:'Check the importer key in Settings.',429:'Photo service is busy. Try again later.',502:'Wikimedia could not be reached. Try again later or add your own photo.'})[response.status]||'Reference photo unavailable.')
-  const {photo}=await response.json()
+  const response=await fetch(host+(source==='commons'?'/photo':'/photos')+'?choices=4&source='+encodeURIComponent(source)+(cocktail&&source==='all'?'&kind=cocktail':''),{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token},body:phrase,credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(16000)})
+  if(!response.ok)throw Error(({401:'Check the importer key in Settings.',403:'The photo service needs an update or connection check. Try Wikimedia Commons or add your own photo.',429:'Photo service is busy. Try again later.',502:'The photo service could not be reached. Try another source later or add your own photo.'})[response.status]||'Reference photo unavailable.')
+  const result=await response.json()
   if(!el.isConnected||rev!==el.photoRev)return
-  if(!photo||!validPhoto(photo)||photo.kind!=='reference'){status.textContent='No licensed image found. Try a simpler name or add your own photo.';return}
-  el.candidate=photo
-  const preview=el.querySelector('.photoPreview')
-  preview.innerHTML=photoFigure({name:phrase,photo})+'<div class="row"><button type="button" onclick="acceptReference(this)">Use this reference</button><button type="button" class="secondary" onclick="discardReference(this)">Keep existing photo</button></div>'
-  status.textContent='Check the picture. Accept it only if it is suitable; the image is a reference, not an exact AI rendering.'
+  showChoices(el,phrase,Array.isArray(result.photos)?result.photos:[result.photo])
  }catch(e){if(el.isConnected&&rev===el.photoRev)status.textContent=e.message||'Reference photo unavailable.'}
  finally{if(rev===el.photoRev)el.photoBusy=false;btn.disabled=false}
 }
-function acceptReference(btn){
- const el=btn.closest('.photoEditor'),p=el.candidate
- if(p&&validPhoto(p)){storeEditorPhoto(el,p);if(el.id==='ideaPhotoEditor'&&discovered)discovered.draft.photo=p}
- el.candidate=null;el.querySelector('.photoStatus').textContent='Reference photo ready. Save to keep it.'
+function clearChoices(el){
+ el.choices=[]
+ const box=el.querySelector('.photoChoices')
+ if(box){box.hidden=true;box.innerHTML=''}
+}
+function showChoices(el,phrase,results){
+ clearChoices(el)
+ const status=el.querySelector('.photoStatus'),box=el.querySelector('.photoChoices')
+ for(const p of results){
+  if(p?.kind==='reference'&&validPhoto(p)&&p.link&&(p.license||publisherReference(p))&&!el.choices.some(x=>x.data===p.data||x.link===p.link)&&p.data!==el.photo?.data&&p.link!==el.photo?.link)el.choices.push(p)
+  if(el.choices.length===4)break
+ }
+ const n=el.choices.length
+ if(!n){status.textContent='No new reference photos found. Try a different search or add your own.';return}
+ box.innerHTML='<div class="photoGrid">'+el.choices.map((photo,j)=>`<div>${photoFigure({name:phrase,photo})}<button type="button" onclick="acceptReference(this,${j})" aria-label="Use photo ${j+1} by ${esc(photo.credit||'Image source')}">Use this photo</button></div>`).join('')+'</div><div class="row"><button type="button" class="secondary" onclick="discardReference(this)">'+(el.photo?'Keep current photo':'Continue without photo')+'</button></div>'
+ box.hidden=false
+ status.textContent=n+' reference '+(n===1?'photo':'photos')+' for “'+phrase+'”. Choose one or search again.'
+}
+function acceptReference(btn,index){
+ const el=btn.closest('.photoEditor'),p=el.choices?.[index]
+ if(!p||el.photoBusy||!validPhoto(p))return
+ storeEditorPhoto(el,p)
+ if(el.id==='ideaPhotoEditor'&&discovered)discovered.draft.photo=p
+ el.querySelector('.photoStatus').textContent='Photo selected. Save to keep it.'
 }
 function discardReference(btn){
- const el=btn.closest('.photoEditor');el.candidate=null;storeEditorPhoto(el,el.photo);el.querySelector('.photoStatus').textContent='Existing photo kept.'
+ const el=btn.closest('.photoEditor')
+ clearChoices(el);el.querySelector('.photoStatus').textContent=el.photo?'Current photo kept.':'No photo selected.'
 }
 function initPhotoEditor(id,photo){const el=$(id);if(el){el.photo=photo||null;el.photoRev=0;el.photoBusy=false}}
-function editorPhoto(id){const el=$(id);if(el?.photoBusy)throw Error('Wait for the photo to finish preparing.');if(el?.candidate)throw Error('Accept or discard the reference photo first.');return el?.photo||null}
+function editorPhoto(id){const el=$(id);if(el?.photoBusy)throw Error('Wait for the photo to finish preparing.');return el?.photo||null}
 
 function importUI(){
 return `<details class="panel"><summary>Import from a website</summary>
@@ -645,6 +722,7 @@ async function readRecipe(button){
  let time=String(r.totalTime||'').match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/i)
  let el=f.elements
  el.namedItem("name").value=String(r.name||'')
+ if(el.rating)el.rating.value=''
  el.servings.value=/\d\s*(?:to|[-–—])\s*\d/i.test(String(r.recipeYield))?'':String(r.recipeYield||'').match(/\d+/)?.[0]||''
  el.minutes.value=time?60*Number(time[1]||0)+Number(time[2]||0):''
  el.tags.value=String(r.recipeCategory||'')
@@ -1245,17 +1323,11 @@ function learnedProfile(kind,s=state){
   }
  }
  if(kind==='meal'){
-  const historyById=new Map(),historyByName=new Map()
-  for(const h of s.history){
-   if(!Number.isInteger(h.rating)||h.rating<1||h.rating>5)continue
-   const map=h.recipeId?historyById:historyByName,key=h.recipeId||ideaKey(h.name)
-   const row=map.get(key)||{sum:0,n:0};row.sum+=h.rating;row.n++;map.set(key,row)
-  }
   for(const r of s.recipes){
-   const h=historyById.get(r.id)||historyByName.get(ideaKey(r.name))
-   if(!h)continue
+   const rating=mealScore(r)
+   if(!rating)continue
    rated.add(String(r.id));rated.add('name:'+ideaKey(r.name))
-   add(recipeFeatures(kind,r),h.sum/h.n-3,'rating')
+   add(recipeFeatures(kind,r),rating-3,'rating')
   }
  }else{
   const b=barData(s)
@@ -1375,8 +1447,7 @@ function localIdeas(question){
  const overlap=names=>words.filter(w=>names.some(n=>norm(n).split(/[^a-z0-9]+/).includes(w))).length
  const list=drinks?pickDrinks().map(({d,gaps,rating})=>({name:d.name,rating,parts:d.items,missing:gaps.length,drink:drinkBook().indexOf(d)})):
  state.recipes.map(r=>{
- const past=state.history.filter(h=>h.recipeId===r.id)
- return {name:r.name,rating:past.length?past.reduce((a,h)=>a+h.rating,0)/past.length:0,parts:r.ingredients,missing:missing([{recipe:r,servings:r.servings}]).length,recipe:r}
+ return {name:r.name,rating:mealScore(r),parts:r.ingredients,missing:missing([{recipe:r,servings:r.servings}]).length,recipe:r}
  })
  const learned=learningEnabled()?learnedProfile(drinks?'cocktail':'meal'):[]
  const requested=drinks&&q.match(/\b(gin|rum|whiskey|whisky|bourbon|tequila|vodka|mezcal|scotch)\b/)?.[1]
@@ -1566,8 +1637,7 @@ function discoveryPayload(kind,q,prefs,only,includeLearned=false){
   stock.push([i.name.slice(0,100),qty===Infinity?'available':num(qty)+' '+i.unit,i.expiry&&i.expiry<=offset(today(),3)?'soon':''])
  }
  const ratings=book.map(r=>{
-  const history=drink?[]:state.history.filter(h=>h.recipeId===r.id||(!h.recipeId&&h.name===r.name))
-  const rating=drink?barData().ratings[r.name]:history.length?num(history.reduce((n,h)=>n+h.rating,0)/history.length):0
+  const rating=drink?barData().ratings[r.name]:num(mealScore(r))
   return [r.name.slice(0,100),rating,(r.items||r.ingredients).slice(0,8).map(i=>i.name.slice(0,50))]
  }).filter(r=>r[1]).sort((a,b)=>relevance(b[0])-relevance(a[0])||Math.abs(b[1]-3)-Math.abs(a[1]-3)).slice(0,20)
  const recent=recentIdeas.filter(i=>i.kind===kind).map(i=>i.draft.name).reverse()
@@ -1805,36 +1875,42 @@ h+=`<details class='add' ${editItem?'open':''}><summary>${editItem?'Edit ingredi
 h+=`<div class="filters"><input type="search" aria-label="Search inventory" placeholder="Search ${'ingredients'} or categories" value="${esc(query)}" oninput="query=this.value;refreshList()">${'<select aria-label="Expiration filter" onchange="scope=this.value;refreshList()">'+opts(['All dates','Due soon','Expired','No date'],scope)+'</select>'}</div><div class="row">${btn('Expand all','expand')}${btn('Collapse all','collapse')}</div><div id="stockList">${kitchenList()}</div>`
 }
 if(screen==='My Recipes'){let r=recipe(editRecipe)||{};h=`<h1>My Recipes</h1>${editRecipe?'':importUI()}<details class="add" ${editRecipe||!state.recipes.length?'open':''}><summary>${editRecipe?'Edit recipe':'+ New recipe'}</summary>${form('recipe',`<div id="reviewImport" hidden><p id="parseReport"></p><span id="draftSource"></span><b>Review before saving</b><p>Check yield, time, units and amounts. Enter any missing values. Match names to your pantry.</p><details><summary>Original ingredients</summary><p style="white-space:pre-wrap" id="originalLines"></p></details></div><div class="recipeMeta"><label>Recipe name<input name="name" required value="${esc(r.name)}" placeholder="Beef stew"></label><label>Yield<input name="servings" type="number" min="1" required value="${r.servings??1}"></label><label>Minutes<input name="minutes" type="number" min="0" required value="${r.minutes??20}"></label><label>Tags / categories<input name="tags" value="${esc(r.tags)}" placeholder="Soup, dinner"></label></div>
-${photoEditor(r.photo,'recipePhotoEditor')}<h3>Equipment <small>Optional</small></h3><p class="hint">List any special tools this recipe needs. Ask Morgan highlights them when you browse.</p><datalist id="kitchenTools">${[...new Set(state.recipes.flatMap(x=>x.equipment))].map(t=>`<option value="${esc(t)}"></option>`).join('')}</datalist>
+${ratingPicker(r)}${photoEditor(r.photo,'recipePhotoEditor')}<h3>Equipment <small>Optional</small></h3><p class="hint">List any special tools this recipe needs. Ask Morgan highlights them when you browse.</p><datalist id="kitchenTools">${[...new Set(state.recipes.flatMap(x=>x.equipment))].map(t=>`<option value="${esc(t)}"></option>`).join('')}</datalist>
 <div id="toolRows">${(r.equipment?.length?r.equipment:['']).map(toolRow).join('')}</div><button type="button" class="secondary" onclick="$('toolRows').insertAdjacentHTML('beforeend',toolRow());$('toolRows').lastElementChild.firstElementChild.focus()">+ Add equipment</button>
-<h3>Ingredients</h3><p class="hint">Enter full recipe amounts. Leave an amount blank for “as needed” ingredients. These stay visible but are skipped for shopping and deductions. Yield is the number of servings it makes.</p><datalist id="pantryNames">${state.inventory.map(i=>`<option value="${esc(i.name)}"></option>`).join('')}</datalist><div id="parts">${(r.ingredients?.length?r.ingredients:[{}]).map(ingredientRow).join('')}</div><button type="button" class="secondary" onclick="$('parts').insertAdjacentHTML('beforeend',ingredientRow())">+ Add ingredient</button><label for="directions"><h3>Instructions</h3></label><small>Use one line per cooking step.</small><textarea id="directions" name="instructions" required>${esc(r.instructions)}</textarea>`)}</details><input type="search" class="search" aria-label="Search recipes" placeholder="Search by name, ingredient or tag" oninput="filterCards(this.value)"><div class="books">${state.recipes.map(r=>`<div class="panel book" data-match="${esc(norm([r.name,r.tags,...r.ingredients.map(i=>i.name)].join(' ')))}">${photoFigure(r)}<small>${esc(r.tags||'Recipe')}</small><h2>${esc(r.name)}</h2>${sourceHTML(r)}<p>${r.minutes} min · ${r.servings} serving${r.servings===1?'':'s'} · ${starsFor(r)}</p><details><summary>Ingredients and instructions</summary><p>${r.equipment.length?'Equipment · '+esc(r.equipment.join(' • ')):''}</p><ul>${r.ingredients.map(i=>`<li>${esc(i.name)}: ${quantity(i.qty,i.unit)}</li>`).join('')}</ul><p style="white-space:pre-wrap">${esc(r.instructions)}</p></details><p>${btn('Cook / scale','cook:'+r.id,'') } ${btn('Edit','editR:'+r.id)} ${btn('Remove','delR:'+r.id,'danger')}</p></div>`).join('')}</div><p id='noResults' hidden>No recipes match that search.</p>`}
+<h3>Ingredients</h3><p class="hint">Enter full recipe amounts. Leave an amount blank for “as needed” ingredients. These stay visible but are skipped for shopping and deductions. Yield is the number of servings it makes.</p><datalist id="pantryNames">${state.inventory.map(i=>`<option value="${esc(i.name)}"></option>`).join('')}</datalist><div id="parts">${(r.ingredients?.length?r.ingredients:[{}]).map(ingredientRow).join('')}</div><button type="button" class="secondary" onclick="$('parts').insertAdjacentHTML('beforeend',ingredientRow())">+ Add ingredient</button><label for="directions"><h3>Instructions</h3></label><small>Use one line per cooking step.</small><textarea id="directions" name="instructions" required>${esc(r.instructions)}</textarea>`)}</details><input type="search" class="search" aria-label="Search recipes" placeholder="Search by name, ingredient or tag" oninput="filterCards(this.value)"><div class="books">${state.recipes.map(recipeCard).join('')}</div><p id='noResults' hidden>No recipes match that search.</p>`}
 if(screen==='Meal Planner')h=calendar();
 if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}<label class="mkCheck"><input type="checkbox" name="shoppingOnly"> Shopping only · skip inventory</label><div class="amountFields">${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div><span class="stapleNote" hidden>Buy as needed · no quantity</span></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span>${i.shoppingOnly?`<p>Shopping only · ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:(i.bottle||stocked(i.name))?`<form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:`<p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>`}${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
-if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings · ${'★'.repeat(i.rating)}${'☆'.repeat(5-i.rating)}</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
-if(screen==='Ask Morgan'){const learned=learningEnabled()?learnedProfile('meal'):[];let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),hist=state.history.filter(h=>h.recipeId===r.id),rating=hist.length?hist.reduce((a,h)=>a+h.rating,0)/hist.length:3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10+learnedFit('meal',r,learned)}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${aiPanel()}${ideaPanel()}${tasteSettings()}${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel">${photoFigure(r)}<h2>${esc(r.name)}</h2>${sourceHTML(r)}<p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
-if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${tasteSettings()}${learningSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.4.7</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your kitchen data, recipe photos, taste profile and feedback. Keep the file private. Sharing choices and credentials stay on this device.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').classList.toggle('settingsPage',screen==='Settings');$('main').innerHTML=h;if(screen==='My Recipes'){initPhotoEditor('recipePhotoEditor',recipe(editRecipe)?.photo);$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1'}if(screen==='Ask Morgan'&&discovered)initPhotoEditor('ideaPhotoEditor',discovered.draft.photo);if(screen==='Shopping List')refreshCart();
+if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
+if(screen==='Ask Morgan'){const learned=learningEnabled()?learnedProfile('meal'):[];let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),rating=mealScore(r)||3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10+learnedFit('meal',r,learned)}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${aiPanel()}${ideaPanel()}${tasteSettings()}${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel">${photoFigure(r)}<h2>${esc(r.name)}</h2>${sourceHTML(r)}<p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
+if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${tasteSettings()}${learningSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.4.8</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your kitchen data, recipe photos, taste profile and feedback. Keep the file private. Sharing choices and credentials stay on this device.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').classList.toggle('settingsPage',screen==='Settings');$('main').innerHTML=h;if(screen==='My Recipes'){initPhotoEditor('recipePhotoEditor',recipe(editRecipe)?.photo);$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1'}if(screen==='Ask Morgan'&&discovered)initPhotoEditor('ideaPhotoEditor',discovered.draft.photo);if(screen==='Shopping List')refreshCart();
 if(screen==='Settings')controlAI('status')
 bindGroups()
 for(let f of document.querySelectorAll('form#ingredient,form#manual')){
  f.oninput=f.onchange=()=>stapleFields(f);stapleFields(f)
 }
 }
-function cook(id,k){let r=recipe(id);if(!r)return;let s=k?state.plan[k].servings:r.servings;$('main').innerHTML=`<h1>${esc(r.name)}</h1>${form('cook',`<label>Batch size<select name="servings">${batchOptions(r,s)}</select></label><details open><summary>Ingredients &amp; equipment</summary><div id="scaled"></div><p>${esc(r.equipment.join(' · '))}</p></details>${guide(r)}<label>Servings saved as leftovers<input name="left" type="number" value="0" min="0" step="1" required></label><fieldset><legend>How did you like it?</legend><div class="stars">${[1,2,3,4,5].map(n=>`<label><input type="radio" required name="rating" value="${n}" aria-label="${n} of 5 stars"><span aria-hidden="true">★</span></label>`).join('')}</div><output id="score">Tap a star to rate</output></fieldset><label>Cooking notes</label><textarea name="notes"></textarea><p>Confirming deducts available ingredients and records this meal. Check quantities before confirming.</p>`,'Record cooked meal')} ${btn('Cancel','go:My Recipes')}`;let f=$('cook');f.onchange=e=>{if(e.target.name==='rating')document.querySelectorAll('.stars label').forEach((l,j)=>l.classList.toggle('lit',j<Number(e.target.value)));if(e.target.name==='rating')$('score').textContent=e.target.value+' of 5 stars'};f.dataset.id=id;f.dataset.plan=k||'';let update=()=>{$('scaled').innerHTML='<h2>Scaled ingredients</h2>'+needs([{recipe:r,servings:Number(f.elements.servings.value)}]).concat(r.ingredients.filter(i=>i.qty===null)).map(i=>`<p>${esc(i.name)} · ${quantity(i.qty,i.unit)}</p>`).join('')};f.elements.servings.onchange=f.elements.servings.oninput=update;update()}
+function recipeCard(r){
+ return `<article class="panel book" data-match="${esc(norm([r.name,r.tags,...r.ingredients.map(i=>i.name)].join(' ')))}">${photoFigure(r,'',false)}<h2><button type="button" class="recipeTitle" data-action="cook:${esc(r.id)}">${esc(r.name)}</button></h2><p>${r.minutes} min · ${r.servings} serving${r.servings===1?'':'s'} · <span class="currentRating">${starsFor(r)}</span></p></article>`
+}
+function cookingHeader(r){
+ return `<div class="row cookingActions">${btn('Back to recipes','go:My Recipes')}${btn('Edit','editR:'+r.id)}${btn('Remove','delR:'+r.id,'danger')}</div><h1>${esc(r.name)}</h1><section class="panel cookingOverview">${photoFigure(r)}${sourceHTML(r)}${r.tags?`<p class="recipeTags"><small>${esc(r.tags)}</small></p>`:''}<p>${r.minutes} min · ${r.servings} serving${r.servings===1?'':'s'}</p><div class="ratingBox">${ratingPicker(r,true)}<small>Rate or update this recipe without recording a meal or changing inventory.</small><small class="ratingStatus" role="status"></small></div></section>`
+}
+function cook(id,k){let r=recipe(id);if(!r)return;let s=k?state.plan[k].servings:r.servings;$('main').innerHTML=`${cookingHeader(r)}${form('cook',`<label>Batch size<select name="servings">${batchOptions(r,s)}</select></label><details open><summary>Ingredients &amp; equipment</summary><div id="scaled"></div><p>${esc(r.equipment.join(' · '))}</p></details>${guide(r)}<label>Servings saved as leftovers<input name="left" type="number" value="0" min="0" step="1" required></label><label>Cooking notes</label><textarea name="notes"></textarea><p>Confirming deducts available ingredients and records this meal. Check quantities before confirming.</p>`,'Record cooked meal')} ${btn('Cancel','go:My Recipes')}`;let f=$('cook');f.dataset.id=id;f.dataset.plan=k||'';let update=()=>{$('scaled').innerHTML='<h2>Scaled ingredients</h2>'+needs([{recipe:r,servings:Number(f.elements.servings.value)}]).concat(r.ingredients.filter(i=>i.qty===null)).map(i=>`<p>${esc(i.name)} · ${quantity(i.qty,i.unit)}</p>`).join('')};f.elements.servings.onchange=f.elements.servings.oninput=update;update();window.scrollTo(0,0)}
 function sample(){let s=blank();s.inventory=[['Eggs',6,'each',7],['Spinach',100,'g',2],['Rice',500,'g',30],['Chicken breast',200,'g',3],['Olive oil',1,'available',null]].map(([name,qty,unit,n])=>({id:uid(),name,qty,unit,expiry:n===null?'':offset(today(),n)}));s.recipes=[{id:uid(),name:'Spinach omelet',servings:1,minutes:15,tags:'Breakfast',equipment:['Skillet'],ingredients:[{name:'Eggs',qty:2,unit:'each'},{name:'Spinach',qty:50,unit:'g'},{name:'Olive oil',qty:1,unit:'tsp'}],instructions:'Wash spinach. Beat eggs. Sauté spinach in oil, add eggs and cook until set.'},{id:uid(),name:'Chicken rice bowl',servings:2,minutes:30,tags:'Dinner',equipment:['Skillet','Saucepan'],ingredients:[{name:'Chicken breast',qty:400,unit:'g'},{name:'Rice',qty:150,unit:'g'},{name:'Broccoli',qty:200,unit:'g'}],instructions:'Cook rice. Cook chicken to 165°F / 74°C. Steam broccoli and serve together.'}];s.plan[today()+' Breakfast']={id:s.recipes[0].id,servings:1};s.plan[today()+' Dinner']={id:s.recipes[1].id,servings:2,multiplier:1};return s}
 $('nav').onclick=$('main').onclick=e=>{let a=e.target.closest('[data-action]')?.dataset.action;if(!a)return;let [op,...rest]=a.split(':'),id=rest.join(':');if(op==='cabinet'){cabinetOpen=true;go('My Kitchen');$('cabinet').scrollIntoView()}else if(op==='staple')stapleAdd(id);else if(op==='ready'||op==='allideas'){readyOnly=op==='ready';render()}
 else if(op==='check')checkVersion()
 else if(op==='use'||op==='discard'){if(confirm(op==='use'?'Use one leftover serving?':'Discard one leftover serving?'))commit(s=>useOne(s,id))}
 else if(op==='more'||op==='less')adjust(id,op==='less'?-1:1);
 else if(op==='expand'||op==='collapse')document.querySelectorAll('.group').forEach(el=>el.open=op==='expand');
-else if(op==='slot')openSlot(id);else if(op==='go')go(id);else if(op==='editI'){editItem=id;render();window.scrollTo(0,0)}else if(op==='editR'){editRecipe=id;render();window.scrollTo(0,0)}else if(op==='cook')cook(id);else if(op==='cookplan')cook(state.plan[id].id,id);else if(op==='prev'||op==='next'||op==='current'){week=op==='current'?today():offset(week,op==='prev'?-7:7);render()}else if(op==='reopen'){if(confirm('Reopen planning slot? This does not undo the recorded meal or inventory deduction.'))commit(s=>s.plan[id].done=false)}else if(op==='sample'||op==='clear'){if(confirm('Replace all current data? Export a backup first if needed.')){forgetChat();shareChoice(false);commit(s=>Object.assign(s,op==='sample'?sample():blank(),{taste:null})).then(()=>{if(state.taste===null)localStorage.removeItem('mk-taste')})}}else if(op==='export'){let u=URL.createObjectURL(new Blob([JSON.stringify(backupState(),null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='morgans-kitchen-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}else if(op.startsWith('del')&&confirm('Remove this item?'))commit(s=>{let prop={delI:'inventory',delR:'recipes',delM:'manual'}[op];s[prop]=s[prop].filter(x=>x.id!==id);if(op==='delR')for(let k in s.plan)if(s.plan[k].id===id)delete s.plan[k]})};
+else if(op==='slot')openSlot(id);else if(op==='go')go(id);else if(op==='editI'){editItem=id;render();window.scrollTo(0,0)}else if(op==='editR'){screen='My Recipes';editRecipe=id;render();window.scrollTo(0,0)}else if(op==='cook')cook(id);else if(op==='cookplan')cook(state.plan[id].id,id);else if(op==='prev'||op==='next'||op==='current'){week=op==='current'?today():offset(week,op==='prev'?-7:7);render()}else if(op==='reopen'){if(confirm('Reopen planning slot? This does not undo the recorded meal or inventory deduction.'))commit(s=>s.plan[id].done=false)}else if(op==='sample'||op==='clear'){if(confirm('Replace all current data? Export a backup first if needed.')){forgetChat();shareChoice(false);commit(s=>Object.assign(s,op==='sample'?sample():blank(),{taste:null})).then(()=>{if(state.taste===null)localStorage.removeItem('mk-taste')})}}else if(op==='export'){let u=URL.createObjectURL(new Blob([JSON.stringify(backupState(),null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='morgans-kitchen-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}else if(op.startsWith('del')&&confirm('Remove this item?'))commit(s=>{let prop={delI:'inventory',delR:'recipes',delM:'manual'}[op];s[prop]=s[prop].filter(x=>x.id!==id);if(op==='delR')for(let k in s.plan)if(s.plan[k].id===id)delete s.plan[k]})};
 $('main').onchange=async e=>{let t=e.target;if(t.dataset.plan){let k=t.dataset.plan;commit(s=>{if(t.value)s.plan[k]={id:t.value,servings:recipe(t.value)?.servings||1};else delete s.plan[k]})}else if(t.dataset.portions){let n=Number(t.value);if(Number.isInteger(n)&&n>0)commit(s=>s.plan[t.dataset.portions].servings=n);else render()}else if(t.id==='restore'&&t.files[0]){try{let v=JSON.parse(await t.files[0].text());if(!valid(v))throw Error('Invalid or unsupported backup');if(confirm('Restore kitchen and profile? Older backups preserve your current profile and recommendation feedback. AI preference sharing will turn off.')){
  forgetChat();shareChoice(false)
  const restored=Object.fromEntries(backupKeys.filter(k=>Object.hasOwn(v,k)).map(k=>[k,v[k]]))
  restored.feedback=Object.hasOwn(v,'feedback')?cleanFeedback(v.feedback):feedbackRows()
  restored.taste=Object.hasOwn(v,'taste')?(v.taste?cleanTaste(v.taste):null):tasteProfile()
- await commit(s=>Object.assign(s,{bar:freshBar()},migrateBarNotes(restored)))
+ await commit(s=>Object.assign(s,{bar:freshBar()},migrateMealRatings(migrateBarNotes(restored))))
  }}catch(e){alert(e.message)}}};
 function valid(v){let str=x=>typeof x==='string',pos=x=>Number.isFinite(x)&&x>0,ingredient=i=>i&&str(i.name)&&pos(i.qty)&&units.includes(i.unit),arr=(x,f)=>Array.isArray(x)&&x.every(f);return v&&(!Object.hasOwn(v,'feedback')||validFeedback(v.feedback))&&(v.taste==null||profileValid(v.taste))&&validBar(v.bar)&&v.version===1&&arr(v.inventory,i=>ingredient(i)&&str(i.id)&&str(i.expiry)&&
- (i.receipts===undefined||(Number.isFinite(i.baseQty)&&i.baseQty>=0&&arr(i.receipts,r=>ingredient(r)&&str(r.id)&&str(r.trip)&&canonical(r.name,r.unit,1).key===canonical(i.name,i.unit,1).key))))&&arr(v.equipment,i=>i&&str(i.id)&&str(i.name))&&arr(v.recipes,r=>r&&str(r.id)&&str(r.name)&&validPhoto(r.photo)&&validSource(r.source)&&pos(r.servings)&&Number.isFinite(r.minutes)&&str(r.tags)&&arr(r.equipment,str)&&arr(r.ingredients,i=>ingredient(i)||(i?.qty===null&&str(i.name)&&!!i.name.trim()&&units.includes(i.unit)))&&str(r.instructions))&&arr(v.history,h=>h&&str(h.name)&&str(h.date)&&str(h.notes)&&(h.left===undefined||(Number.isInteger(h.left)&&h.left>=0&&h.left<=h.servings&&str(h.id)))&&pos(h.servings)&&Number.isInteger(h.rating)&&h.rating>=1&&h.rating<=5)&&arr(v.manual,i=>ingredient(i)&&str(i.id)&&(i.shoppingOnly===undefined||typeof i.shoppingOnly==='boolean'))&&v.plan&&typeof v.plan==='object'&&!Array.isArray(v.plan)&&Object.values(v.plan).every(p=>p&&str(p.id)&&pos(p.servings));}
-$('main').onsubmit=e=>{e.preventDefault();let f=e.target,d=Object.fromEntries(new FormData(f)),name=d.name?.trim();if(d.name!==undefined&&!name)return alert('Enter a name.');if(f.id==='ingredient'){let i={id:editItem||uid(),name,qty:Number(d.qty||1),unit:d.unit||'each',category:d.category,expiry:d.expiry};if(staple(i)){let oldLot=state.inventory.find(x=>x.id===editItem);i.unit=oldLot?.unit||'each';i.qty=oldLot?.qty||1;i.category='Pantry staples'}else if(i.unit==='available')i.qty=1;let old=editItem;editItem=null;commit(s=>{s.inventory=s.inventory.filter(x=>x.id!==old);s.inventory.push(i)})}else if(f.id==='recipe'){let ingredients=[...f.querySelectorAll('.part')].map(row=>{let [n,q,u]=row.querySelectorAll('input,select');return {name:n.value.trim(),qty:q.value.trim()===''?null:Number(q.value),unit:u.value}});if(!ingredients.length||ingredients.some(i=>!i.name||(i.qty!==null&&!(i.qty>0))))return alert('Enter ingredient names and positive amounts or leave amounts blank.');let r={id:editRecipe||uid(),name,servings:Number(d.servings),minutes:Number(d.minutes),tags:d.tags,equipment:readTools(f),ingredients:ingredients.map(({extra,...i})=>i),instructions:d.instructions};r.source=f.recipeSource||(editRecipe?recipe(editRecipe)?.source:{kind:'manual',label:'Entered by you',url:''});try{r.photo=editorPhoto('recipePhotoEditor')}catch(e){return alert(e.message)}let old=editRecipe;editRecipe=null;commit(s=>{s.recipes=s.recipes.filter(x=>x.id!==old);s.recipes.push(r);for(let v of Object.values(s.plan))if(v.id===r.id&&!v.done&&Number.isFinite(v.multiplier)&&v.multiplier>0)v.servings=v.multiplier*r.servings})}else if(f.id==='manual')commit(s=>s.manual.push(d.shoppingOnly?{id:uid(),name,qty:Number(d.qty||1),unit:d.unit||'each',shoppingOnly:true}:knownBottle(name)?{id:uid(),name,bottle:true,qty:1,unit:'available'}:{id:uid(),name,qty:Number(d.qty||1),unit:d.unit||'each'}));else if(f.classList.contains('purchase')){let i=listRows().find(x=>x.id===f.dataset.id);if(!i)return;markCart(cartKey(i),false);commit(s=>receive(s,i,Number(d.actual),d.expiry))}else if(f.id==='cook'){let r=recipe(f.dataset.id),servings=Number(d.servings),items=needs([{recipe:r,servings}]),miss=missing([{recipe:r,servings}]);let left=Number(d.left||0);if(!Number.isInteger(left)||left<0||left>servings)return alert('Leftovers cannot exceed prepared servings.');if(miss.length&&!confirm('Some ingredients are missing. Record meal anyway and deduct only available amounts?'))return;let k=f.dataset.plan;screen='Meal History';commit(s=>{s.inventory=deduct(s.inventory,items);s.history.push({id:uid(),recipeId:r.id,name:r.name,date:today(),servings,left,rating:Number(d.rating),notes:d.notes});if(k&&s.plan[k])Object.assign(s.plan[k],{done:true,servings,multiplier:servings/r.servings})})}};
-(async()=>{try{db=await openDB();try{let saved=JSON.parse(localStorage.getItem('mk-clocks')||'[]');if(Array.isArray(saved))clocks=saved.map(t=>t&&Number.isFinite(t.end)?{...t,duration:t.duration||Math.max(1000,remaining(t))}:null)}catch{}drawClocks();setInterval(tick,500);state=migrateBarNotes(await read()||blank());render();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(console.warn)}catch(e){$('main').textContent='Unable to open local database: '+e.message}})();
+ (i.receipts===undefined||(Number.isFinite(i.baseQty)&&i.baseQty>=0&&arr(i.receipts,r=>ingredient(r)&&str(r.id)&&str(r.trip)&&canonical(r.name,r.unit,1).key===canonical(i.name,i.unit,1).key))))&&arr(v.equipment,i=>i&&str(i.id)&&str(i.name))&&arr(v.recipes,r=>r&&(r.rating===undefined||validRating(r.rating))&&(r.pastRating===undefined||validRating(r.pastRating))&&str(r.id)&&str(r.name)&&validPhoto(r.photo)&&validSource(r.source)&&pos(r.servings)&&Number.isFinite(r.minutes)&&str(r.tags)&&arr(r.equipment,str)&&arr(r.ingredients,i=>ingredient(i)||(i?.qty===null&&str(i.name)&&!!i.name.trim()&&units.includes(i.unit)))&&str(r.instructions))&&arr(v.history,h=>h&&str(h.name)&&str(h.date)&&str(h.notes)&&(h.left===undefined||(Number.isInteger(h.left)&&h.left>=0&&h.left<=h.servings&&str(h.id)))&&pos(h.servings)&&(h.rating===undefined||validRating(h.rating)))&&arr(v.manual,i=>ingredient(i)&&str(i.id)&&(i.shoppingOnly===undefined||typeof i.shoppingOnly==='boolean'))&&v.plan&&typeof v.plan==='object'&&!Array.isArray(v.plan)&&Object.values(v.plan).every(p=>p&&str(p.id)&&pos(p.servings));}
+$('main').onsubmit=e=>{e.preventDefault();let f=e.target,d=Object.fromEntries(new FormData(f)),name=d.name?.trim();if(d.name!==undefined&&!name)return alert('Enter a name.');if(f.id==='ingredient'){let i={id:editItem||uid(),name,qty:Number(d.qty||1),unit:d.unit||'each',category:d.category,expiry:d.expiry};if(staple(i)){let oldLot=state.inventory.find(x=>x.id===editItem);i.unit=oldLot?.unit||'each';i.qty=oldLot?.qty||1;i.category='Pantry staples'}else if(i.unit==='available')i.qty=1;let old=editItem;editItem=null;commit(s=>{s.inventory=s.inventory.filter(x=>x.id!==old);s.inventory.push(i)})}else if(f.id==='recipe'){let ingredients=[...f.querySelectorAll('.part')].map(row=>{let [n,q,u]=row.querySelectorAll('input,select');return {name:n.value.trim(),qty:q.value.trim()===''?null:Number(q.value),unit:u.value}});if(!ingredients.length||ingredients.some(i=>!i.name||(i.qty!==null&&!(i.qty>0))))return alert('Enter ingredient names and positive amounts or leave amounts blank.');let r={id:editRecipe||uid(),name,servings:Number(d.servings),minutes:Number(d.minutes),tags:d.tags,equipment:readTools(f),ingredients:ingredients.map(({extra,...i})=>i),instructions:d.instructions};setRecipeRating(r,d.rating??recipe(editRecipe)?.rating??'');r.source=f.recipeSource||(editRecipe?recipe(editRecipe)?.source:{kind:'manual',label:'Entered by you',url:''});try{r.photo=editorPhoto('recipePhotoEditor')}catch(e){return alert(e.message)}let old=editRecipe;editRecipe=null;commit(s=>{s.recipes=s.recipes.filter(x=>x.id!==old);s.recipes.push(r);for(let v of Object.values(s.plan))if(v.id===r.id&&!v.done&&Number.isFinite(v.multiplier)&&v.multiplier>0)v.servings=v.multiplier*r.servings})}else if(f.id==='manual')commit(s=>s.manual.push(d.shoppingOnly?{id:uid(),name,qty:Number(d.qty||1),unit:d.unit||'each',shoppingOnly:true}:knownBottle(name)?{id:uid(),name,bottle:true,qty:1,unit:'available'}:{id:uid(),name,qty:Number(d.qty||1),unit:d.unit||'each'}));else if(f.classList.contains('purchase')){let i=listRows().find(x=>x.id===f.dataset.id);if(!i)return;markCart(cartKey(i),false);commit(s=>receive(s,i,Number(d.actual),d.expiry))}else if(f.id==='cook'){if(busy)return alert('Wait for the current save to finish.');let r=recipe(f.dataset.id),servings=Number(d.servings),items=needs([{recipe:r,servings}]),miss=missing([{recipe:r,servings}]);let left=Number(d.left||0);if(!Number.isInteger(left)||left<0||left>servings)return alert('Leftovers cannot exceed prepared servings.');if(miss.length&&!confirm('Some ingredients are missing. Record meal anyway and deduct only available amounts?'))return;let k=f.dataset.plan;screen='Meal History';commit(s=>{s.inventory=deduct(s.inventory,items);s.history.push({id:uid(),recipeId:r.id,name:r.name,date:today(),servings,left,notes:d.notes});if(k&&s.plan[k])Object.assign(s.plan[k],{done:true,servings,multiplier:servings/r.servings})})}};
+(async()=>{try{db=await openDB();try{let saved=JSON.parse(localStorage.getItem('mk-clocks')||'[]');if(Array.isArray(saved))clocks=saved.map(t=>t&&Number.isFinite(t.end)?{...t,duration:t.duration||Math.max(1000,remaining(t))}:null)}catch{}drawClocks();setInterval(tick,500);state=migrateMealRatings(migrateBarNotes(await read()||blank()));render();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(console.warn)}catch(e){$('main').textContent='Unable to open local database: '+e.message}})();

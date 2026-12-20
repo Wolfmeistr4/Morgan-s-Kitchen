@@ -52,8 +52,8 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  assert(!discovered)
  // Thousands of saved recipes / stock rows must remain bounded, retain ratings and never leak test metadata.
  state=sample()
- state.history.push({name:state.recipes[0].name,recipeId:state.recipes[0].id,rating:5})
- state.history.push({name:state.recipes[1].name,recipeId:state.recipes[1].id,rating:1})
+ setRecipeRating(state.recipes[0],'5')
+ setRecipeRating(state.recipes[1],'1')
  const before=JSON.stringify(state.inventory)
  const fresh={name:'New dish',why:'Uses eggs',minutes:10,servings:1,tags:[],equipment:['Pressure cooker'],steps:['Cook until set.'],garnish:'',ingredients:[{name:'Eggs',qty:2,unit:'each'}]}
  const candidate=parseIdea('meal',JSON.stringify(fresh))

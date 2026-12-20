@@ -236,3 +236,23 @@ body:has(.timerDeck) #clocks:has(.row:nth-child(3)){display:block}
 @media(max-width:600px){.settingsPage > .panel{padding:16px;margin-bottom:12px}.settingsPage .row button{flex:1 1 135px}.settingsPage > .panel > button{margin:5px 4px 5px 0}.photoThumb{width:48px;height:38px}}
 
 .brandIcon{flex-shrink:0;border-radius:9px;object-fit:cover}.recipeSource{margin:.4em 0;color:var(--muted,inherit);overflow-wrap:anywhere}.recipeSource a{color:inherit;text-decoration:underline}
+.ratingPicker{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}.ratingPicker select{width:auto;max-width:100%;min-height:44px;margin:0}.ratingStatus:not(:empty){display:block;margin-bottom:10px}
+
+.photoChoices{width:100%;min-width:0;grid-column:1/-1;flex-basis:100%}
+.photoGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:16px;margin:14px 0}
+.photoGrid>div{display:flex;flex-direction:column;min-width:0}
+.photoGrid .recipePhoto{max-width:none;margin-bottom:8px}
+.photoGrid .recipePhoto img{aspect-ratio:4/3;object-fit:contain}
+.photoGrid button{margin-top:auto;min-height:44px;width:100%}
+
+.photoEditor label:has(.photoSource){display:block;margin:14px 0 4px}.photoSource{display:block;width:100%;margin-top:6px;min-height:44px}
+
+/* Compact recipe library; full details and actions live in the cooking view. */
+.book .recipeTitle{display:block;font:inherit;text-align:left;color:inherit;background:transparent;border:0;padding:0;min-height:44px;width:100%;margin:0;overflow-wrap:anywhere}
+.book .recipeTitle:hover{text-decoration:underline;text-underline-offset:4px}
+.book .recipeTitle:focus-visible{outline:3px solid #b58b43;outline-offset:4px}
+.book .recipePhoto{margin-bottom:12px}
+.book p{margin:8px 0 0}
+.cookingActions{margin-bottom:16px}
+.cookingOverview .recipePhoto{max-width:560px}
+.cookingOverview .ratingStatus{display:block}

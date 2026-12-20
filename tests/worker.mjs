@@ -110,3 +110,24 @@ for(const [name,file,author] of [['Sazerac','SazeracCocktail.jpg','Gtandersson']
  }
 }
 console.log('Publisher and exact cocktail references passed')
+async function choices(phrase){
+ const res=await worker.fetch(new Request('https://example.workers.dev/photo?choices=4',{method:'POST',body:phrase,headers:{Origin:env.APP_ORIGIN,Authorization:'Bearer '+env.IMPORT_KEY}}),env)
+ assert.equal(res.status,200)
+ return (await res.json()).photos
+}
+let images=0
+global.fetch=async(url,options)=>{
+ assert(!options.headers.Authorization)
+ if(url.startsWith('https://commons.wikimedia.org/w/api.php?')){
+  return Response.json({query:{pages:Array.from({length:8},(_,i)=>({index:i,imageinfo:[{thumburl:'https://thumb.wikimedia.org/'+i+'.png',descriptionurl:'https://commons.wikimedia.org/wiki/File:'+i+'.png',extmetadata:{Artist:{value:'Creator '+i},LicenseShortName:{value:i===0?'Unknown':'CC0'}}}]}))}})
+ }
+ images++
+ return new Response(Uint8Array.from([...png,images]),{headers:{'Content-Type':'image/png'}})
+}
+const list=await choices('Example dish')
+assert.equal(images,4);assert.equal(list.length,4);assert.equal(list[0].credit,'Creator 1')
+const drinks=await choices('Gimlet cocktail')
+assert.equal(drinks.length,4);assert.equal(drinks[0].credit,'Bruno Rijsman')
+global.fetch=async url=>url.startsWith('https://thumb.wikimedia.org/')?new Response(png,{headers:{'Content-Type':'image/png'}}):new Response(null,{status:503})
+assert.equal((await choices('Aviation')).length,1)
+console.log('Four licensed choices, featured cocktail plus alternatives and partial results passed')

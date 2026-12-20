@@ -112,9 +112,9 @@ function allowed(raw,base){
  u.search='';u.hash=''
  return u
 }
-async function load(url){
- const signal=AbortSignal.timeout(11000)
+async function load(url,{signal=AbortSignal.timeout(11000),hostCheck=()=>true}={}){
  for(let i=0;i<4;i++){
+  if(!hostCheck(url))throw Error("Unexpected publisher")
   const r=await fetch(url.href,{redirect:'manual',signal,credentials:'omit',referrerPolicy:'no-referrer',headers:{Accept:'text/html, application/xhtml+xml, application/ld+json'}})
   if([301,302,303,307,308].includes(r.status)&&r.headers.get('location')){
    await r.body?.cancel()
@@ -169,7 +169,7 @@ async function imageData(url,{commons=false,signal=AbortSignal.timeout(2600)}={}
  const max=450000
  if(commons)url=imageAddress(url.href||url,undefined,true)
  else if(!(url instanceof URL))throw Error('Expected validated source image')
- const r=await fetch(url.href,{redirect:'manual',signal,headers:{Accept:'image/jpeg, image/png, image/webp','User-Agent':'MorgansKitchen/1.4.7 (https://github.com/Wolfmeistr4/Morgan-s-Kitchen; personal recipe photo importer)'}})
+ const r=await fetch(url.href,{redirect:'manual',signal,headers:{Accept:'image/jpeg, image/png, image/webp','User-Agent':'MorgansKitchen/1.4.8 (https://github.com/Wolfmeistr4/Morgan-s-Kitchen; personal recipe photo importer)'}})
  if(!r.ok||!r.body)throw Error('Image unavailable')
  const mime=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase()
  if(!['image/jpeg','image/png','image/webp'].includes(mime)||Number(r.headers.get('content-length'))>max){await r.body.cancel();throw Error('Unsupported or oversized image')}
@@ -191,30 +191,156 @@ async function sourcePhoto(raw,base){
 }
 
 // Deliberate, bounded reference search. No kitchen state, ratings, notes or credentials
-// are sent to Commons. Only the query typed/confirmed by the user reaches this service.
+// are sent to photo providers. Only the query typed/confirmed by the user reaches search services.
 // Curated Commons thumbnail, file page and license for exact drink names.
 const drinkPhotos=new Map([
  ['sazerac',['fc','SazeracCocktail.jpg',330,'Gtandersson','CC BY 4.0','by/4.0']],
  ['aviation',['fb','Aviation_(8711278074).jpg',330,'Adrian Scottow','CC BY-SA 2.0','by-sa/2.0']],
  ['gimlet',['fd','A_Gimlet_cocktail_(Isla_Holbox).jpg',500,'Bruno Rijsman','CC BY-SA 2.0','by-sa/2.0']]
 ])
-async function referencePhoto(query,signal=AbortSignal.timeout(9000),alternate=false){
- const match=!alternate&&drinkPhotos.get(query.toLowerCase().replace(/\s+cocktail$/,''))
+async function commonsPhotos(query,limit,signal){
+ const photos=[]
+ const add=p=>{
+  const key=url=>new URL(url).href.replace(/ /g,'_')
+  if(p&&photos.length<limit&&!photos.some(old=>old.data===p.data||key(old.link)===key(p.link)))photos.push(p)
+ }
+ const first=await featuredPhoto(query,signal)
+ if(first)add(first)
+ if(photos.length===limit)return photos
+ try{
+  await searchPhotos(query,signal,false,photos,limit,add)
+  if(!photos.length&&/\s+cocktail$/i.test(query)&&!signal.aborted)await searchPhotos(query,signal,true,photos,limit,add)
+ }catch(e){if(!photos.length)throw e}
+ return photos
+}
+// Openverse searches many openly licensed collections, including Flickr. Use a
+// fixed anonymous API and fixed thumbnail endpoint, never arbitrary result hosts.
+async function openversePhotos(query,limit,signal){
+ const search=new URL('https://api.openverse.org/v1/images/')
+ for(const [k,v] of Object.entries({q:query,page_size:'10',excluded_source:'wikimedia',license:'by,by-sa,cc0,pdm',mature:'false'}))search.searchParams.set(k,v)
+ const response=await fetch(search.href,{redirect:'manual',signal,headers:{Accept:'application/json','User-Agent':'MorgansKitchen/1.4.8 (https://github.com/Wolfmeistr4/Morgan-s-Kitchen; personal recipe reference lookup)'}})
+ const payload=await boundedPhotoJSON(response)
+ if(!Array.isArray(payload.results))throw Error('Search unavailable')
+ const photos=[];let downloads=0
+ for(const item of payload.results.slice(0,10)){
+  if(signal.aborted||photos.length>=limit||downloads>=4)break
+  if(!item||typeof item.id!=='string'||!(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.id)))continue
+  if([item.source,item.provider].some(v=>String(v).toLowerCase()==='wikimedia')||item.mature===true)continue
+  const code=String(item.license||'').toLowerCase(),version=String(item.license_version||'')
+  const credit=String(item.creator||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,140)
+  const title=String(item.title||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,70)
+  let license,licenseLink
+  if(['by','by-sa'].includes(code)&&/^(?:[1-4]\.0|2\.5)$/.test(version)&&credit){
+   license='CC '+code.toUpperCase()+' '+version
+   licenseLink='https://creativecommons.org/licenses/'+code+'/'+version+'/'
+  }else if(code==='cc0'){license='CC0';licenseLink='https://creativecommons.org/publicdomain/zero/1.0/'}
+  else if(code==='pdm'){license='Public domain';licenseLink='https://creativecommons.org/publicdomain/mark/1.0/'}
+  else continue
+  if(item.license_url){
+   try{
+    const u=new URL(String(item.license_url).replace(/^http:/,'https:'))
+    // Preserve jurisdiction-specific Creative Commons terms when available.
+    if(u.protocol!=='https:'||u.hostname!=='creativecommons.org'||u.username||u.password||u.port||!(u.pathname+'/' ).startsWith(new URL(licenseLink).pathname))continue
+    u.search='';u.hash='';licenseLink=u.href
+   }catch{continue}
+  }
+  const source=String(item.source||item.provider||'').replace(/[^a-z0-9 _-]/gi,'').slice(0,50)
+  const label=source.toLowerCase()==='flickr'?'Flickr':source||'Openverse'
+  const link='https://openverse.org/image/'+item.id
+  if(photos.some(p=>p.link===link))continue
+  downloads++
+  try{
+   let data
+   // Prefer the provider's fixed, compressed thumbnail API. A direct Flickr
+   // image is a bounded fallback; redirects and every other host are rejected.
+   try{data=await imageData(new URL('https://api.openverse.org/v1/images/'+item.id+'/thumb/'),{signal})}
+   catch{
+    const u=new URL(item.url)
+    if(u.protocol!=='https:'||u.username||u.password||u.port||!(/^(?:live|farm[0-9]+)\.staticflickr\.com$/.test(u.hostname))||label!=='Flickr')continue
+    u.search='';u.hash=''
+    data=await imageData(u,{signal})
+   }
+   if(!photos.some(p=>p.data===data))photos.push({kind:'reference',data,credit:[title,credit,label+(label==='Openverse'?'':' via Openverse')].filter(Boolean).join(' · '),license,link,licenseLink})
+  }catch{continue}
+ }
+ return photos
+}
+async function boundedPhotoJSON(response){
+ if(!response.ok||!response.body||Number(response.headers.get('content-length'))>300000)throw Error('Reference lookup unavailable')
+ const reader=response.body.getReader(),decoder=new TextDecoder();let bytes=0,text=''
+ while(true){const {done,value}=await reader.read();if(done)break;if((bytes+=value.length)>300000){await reader.cancel();throw Error('Response too large')}text+=decoder.decode(value,{stream:true})}
+ return JSON.parse(text+decoder.decode())
+}
+// Try the actual Liquor.com recipe page before generic cocktail image search.
+// Only a normalized, user-confirmed cocktail name is used. Publisher images
+// are not represented as Creative Commons licensed; source attribution travels
+// with the image and the original recipe provenance is unchanged.
+const liquorHost=u=>['www.liquor.com','liquor.com'].includes(u.hostname)
+const liquorPage=u=>liquorHost(u)&&(/^\/recipes\/[a-z0-9-]+\/?$/.test(u.pathname)||/^\/[a-z0-9-]+-\d+\/?$/.test(u.pathname))
+function cocktailSlug(value){
+ return String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+(?:cocktail(?: recipe)?|recipe)$/,'').replace(/['’]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')
+}
+async function liquorPhoto(query,signal){
+ const slug=cocktailSlug(query)
+ if(!slug||slug.length>80)return null
+ try{
+  const {html,url}=await load(new URL('https://www.liquor.com/recipes/'+slug+'/'),{signal,hostCheck:liquorPage})
+  const recipe=readPage(html)
+  if(cocktailSlug(recipe.name)!==slug||!recipe.recipeIngredient?.length||!recipe.recipeInstructions?.length)return null
+  // Recipe structured image takes priority. OG image is a fallback only
+  // after verifying that the page really describes the requested cocktail.
+  const raw=recipe.image,images=[raw].flat()
+  const og=html.match(/<meta\b[^>]*(?:property|name)=["']og:image["'][^>]*content=["']([^"']+)["']/i)?.[1]
+  const candidates=[...images,og].filter(Boolean).slice(0,4)
+  let attempts=0
+  for(const candidate of candidates){
+   if(signal.aborted||attempts>=2)break
+   try{
+    const u=allowed(imageAddress(imageCandidate(candidate),url).href)
+    if(!liquorHost(u)&&u.hostname!=='imagesvc.meredithcorp.io')continue
+    attempts++
+    const data=await imageData(u,{signal})
+    const author=recipeText(candidate?.creditText||candidate?.creator?.name||'').slice(0,190)
+    return {kind:'reference',data,credit:'Liquor.com'+(author?' · '+author:''),license:'',link:url.href,licenseLink:''}
+   }catch{continue}
+  }
+ }catch{}
+ return null
+}
+async function referencePhotos(query,limit,source,cocktail=false){
+ const publisher=source==='liquor'||(source==='all'&&cocktail)?await liquorPhoto(query,AbortSignal.timeout(4000)):null
+ if(source==='liquor')return publisher?[publisher]:[]
+
+ const signal=AbortSignal.timeout(9000)
+ if(source==='commons')return commonsPhotos(query,limit,signal)
+ if(source==='openverse')return openversePhotos(query,limit,signal)
+ const results=await Promise.allSettled([commonsPhotos(query,limit,signal),openversePhotos(query,limit,signal)])
+ if(results.every(r=>r.status==='rejected')&&!publisher)throw Error('Photo services unavailable')
+ const [commons,other]=results.map(r=>r.status==='fulfilled'?r.value:[])
+ const photos=publisher?[publisher]:[]
+ // Alternate collections so the default gallery offers genuine variety.
+ for(let i=0;i<Math.max(commons.length,other.length)&&photos.length<limit;i++){
+  for(const p of [commons[i],other[i]])if(p&&photos.length<limit&&!photos.some(old=>old.data===p.data||old.link===p.link))photos.push(p)
+ }
+ return photos
+}
+async function featuredPhoto(query,signal){
+
+ const match=drinkPhotos.get(query.toLowerCase().replace(/\s+cocktail$/,''))
  if(match){
   const [dir,file,width,credit,license,terms]=match
   try{
-   const data=await imageData('https://thumb.wikimedia.org/wikipedia/commons/thumb/'+dir[0]+'/'+dir+'/'+file+'/'+width+'px-'+file,{commons:true,signal:AbortSignal.timeout(2500)})
+   const data=await imageData('https://thumb.wikimedia.org/wikipedia/commons/thumb/'+dir[0]+'/'+dir+'/'+file+'/'+width+'px-'+file,{commons:true,signal:AbortSignal.any([signal,AbortSignal.timeout(2500)])})
    return {kind:'reference',data,credit,license,link:'https://commons.wikimedia.org/wiki/File:'+file,licenseLink:'https://creativecommons.org/licenses/'+terms+'/'}
   }catch{ /* Continue with licensed Commons search. */ }
  }
+}
+async function searchPhotos(query,signal,alternate,photos,limit,add){
  const search=new URL('https://commons.wikimedia.org/w/api.php')
  for(const [k,v] of Object.entries({action:'query',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:'10',gsrwhat:'text',prop:'imageinfo',iiprop:'url|mime|extmetadata',iiurlwidth:'500',iiextmetadatafilter:'Artist|LicenseShortName|LicenseUrl|AttributionRequired',format:'json',formatversion:'2'}))search.searchParams.set(k,v)
  if(alternate)search.searchParams.set("gsrsearch",query.replace(/\s+cocktail$/i,"")+" filetype:bitmap")
- const response=await fetch(search.href,{redirect:'manual',signal,headers:{Accept:'application/json','User-Agent':'MorgansKitchen/1.4.7 (https://github.com/Wolfmeistr4/Morgan-s-Kitchen; personal recipe reference lookup)'}})
- if(!response.ok||Number(response.headers.get('content-length'))>300000)throw Error('Reference lookup unavailable')
- const reader=response.body.getReader(),decoder=new TextDecoder();let bytes=0,text=''
- while(true){const {done,value}=await reader.read();if(done)break;if((bytes+=value.length)>300000){await reader.cancel();throw Error('Response too large')}text+=decoder.decode(value,{stream:true})}
- const payload=JSON.parse(text+decoder.decode());if(payload.error)throw Error("Search unavailable")
+ const response=await fetch(search.href,{redirect:'manual',signal,headers:{Accept:'application/json','User-Agent':'MorgansKitchen/1.4.8 (https://github.com/Wolfmeistr4/Morgan-s-Kitchen; personal recipe reference lookup)'}})
+ const payload=await boundedPhotoJSON(response);if(payload.error)throw Error("Search unavailable")
  const pages=payload.query?.pages||[]
  const strip=s=>String(s||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,250)
  let downloads=0
@@ -234,21 +360,21 @@ async function referencePhoto(query,signal=AbortSignal.timeout(9000),alternate=f
    if(/^CC BY/i.test(license)&&!licenseLink)continue
    if(++downloads>4)break
    const data=await imageData(imageAddress(info.thumburl||info.url,undefined,true),{commons:true,signal})
-   return {kind:'reference',data,credit:credit||'Wikimedia Commons',license,link:link.href,licenseLink}
+   add({kind:'reference',data,credit:credit||'Wikimedia Commons',license,link:link.href,licenseLink})
+   if(photos.length>=limit||signal.aborted)break
   }catch{continue}
  }
- if(!alternate&&/\s+cocktail$/i.test(query)&&!signal.aborted)return referencePhoto(query,signal,true)
- return null
+
 }
 
 export default {
  async fetch(req,env){
   if(req.method==='GET' && new URL(req.url).pathname==='/health'){
    const ready=Boolean(env.APP_ORIGIN && env.IMPORT_KEY?.length>=32)
-   return Response.json({version:'1.4.7',ready},{headers:{'Cache-Control':'no-store'}})
+   return Response.json({version:'1.4.8',ready},{headers:{'Cache-Control':'no-store'}})
   }
   const origin=req.headers.get('Origin')
-  if(!origin||origin!==env.APP_ORIGIN||!['/import','/photo','/ai/status','/ai/verify','/ai/enable','/ai/disable','/ai/ask'].includes(new URL(req.url).pathname))return new Response(null,{status:403})
+  if(!origin||origin!==env.APP_ORIGIN||!['/import','/photo','/photos','/ai/status','/ai/verify','/ai/enable','/ai/disable','/ai/ask'].includes(new URL(req.url).pathname))return new Response(null,{status:403})
   const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, X-Recipe-URL','Cache-Control':'no-store','Vary':'Origin'}
   const reply=(status,data={})=>Response.json(data,{status,headers})
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers})
@@ -262,10 +388,16 @@ export default {
     return reply(res.status,await res.json())
    }catch{return reply(503,{error:'Budget service unavailable.'})}
   }
-  if(path==='/photo'){
+  if(path==='/photo'||path==='/photos'){
    const query=(await req.text()).trim()
    if(!query||query.length>100||new TextEncoder().encode(query).length>400)return reply(400,{error:'Use a short dish or cocktail name.'})
-   try{const photo=await referencePhoto(query);return reply(200,{photo})}catch{return reply(502,{error:'Reference photo unavailable.'})}
+   try{
+    const params=new URL(req.url).searchParams,multiple=path==='/photos'||params.get('choices')==='4'
+    const source=params.get('source')||'commons'
+    if(!['all','commons','openverse','liquor'].includes(source))return reply(400,{error:'Unsupported photo source.'})
+    const photos=await referencePhotos(query,multiple?4:1,source,params.get('kind')==='cocktail')
+    return reply(200,multiple?{photos}:{photo:photos[0]||null})
+   }catch{return reply(502,{error:'Reference photo unavailable.'})}
   }
   const raw=req.headers.get('X-Recipe-URL')
   if(!raw||raw.length>2048)return reply(400)

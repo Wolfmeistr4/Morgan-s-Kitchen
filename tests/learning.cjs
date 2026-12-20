@@ -6,17 +6,18 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  state=sample();let persisted;write=async s=>{persisted=structuredClone(s)};render=()=>{}
  const form={name:'Example pasta',minutes:20,servings:1,tags:['Example cuisine'],equipment:['Skillet'],steps:['Cook in skillet.'],why:'Uses stock',garnish:'',ingredients:[{name:'Example herb',qty:2,unit:'each'}]}
  const feature=(kind,label,type='ingredient')=>learnedProfile(kind).find(x=>x.type===type&&x.label===label)
- // Existing ratings are learned immediately, including contradictory ratings.
+ // A recipe has exactly one current rating, independent of cooking history.
  const r=state.recipes[0]
- state.history.push({recipeId:r.id,name:r.name,date:today(),notes:'',servings:1,rating:5})
+ setRecipeRating(r,'5')
  assert(feature('meal','Eggs').score>0)
  assert(feature('meal','Eggs').ratings===1)
- state.history.push({recipeId:r.id,name:r.name,date:today(),notes:'',servings:1,rating:1})
- assert(!feature('meal','Eggs'),'opposing ratings cancel')
- state.history.pop()
+ setRecipeRating(r,'1')
+ assert(feature('meal','Eggs').score<0,'new rating replaces old rating')
+ setRecipeRating(r,'5')
  const initial=feature('meal','Eggs').score
+ state.history.push({recipeId:r.id,name:r.name,date:today(),notes:'',servings:1})
  state.history.push({...state.history[0]})
- assert.equal(feature('meal','Eggs').score,initial,'same recipe does not inflate evidence')
+ assert.equal(feature('meal','Eggs').score,initial,'repeated cooking does not inflate evidence')
  // Save is atomic and weaker than a rating, never changes stock, ratings or history.
  const beforeStock=JSON.stringify(state.inventory),beforeHistory=JSON.stringify(state.history)
  discovered=parseIdea('meal',JSON.stringify(form))
@@ -32,7 +33,7 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  assert(savedScore>0&&savedScore<initial)
  await saveIdea();assert.equal(state.feedback.length,1)
  const savedRecipe=state.recipes.at(-1)
- state.history.push({recipeId:savedRecipe.id,name:savedRecipe.name,date:today(),notes:'',servings:1,rating:1})
+ setRecipeRating(savedRecipe,'1')
  assert(feature('meal','Example herb').score<0)
  assert.equal(feature('meal','Example herb').evidence,1,'rating replaces weak save signal')
  // Explicit feedback only; dismiss is neutral, rejection is undoable and does not save a recipe.

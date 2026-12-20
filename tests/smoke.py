@@ -10,7 +10,7 @@ with sync_playwright() as p:
     b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH','/usr/bin/chromium'),args=['--no-sandbox'])
     t=b.new_page(viewport={'width':768,'height':1024},service_workers='block')
     t.set_default_timeout(5000)
-    errors=[]; requests=[]; enabled=False
+    errors=[]; requests=[]; photo_requests=[]; enabled=False
     t.on('pageerror',lambda e:errors.append(str(e)))
     t.on('dialog',lambda d:d.accept())
     def respond(route):
@@ -18,6 +18,10 @@ with sync_playwright() as p:
         if route.request.method=='OPTIONS':
             return route.fulfill(status=204,headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Allow-Methods':'POST,OPTIONS'})
         action=route.request.url.split('/')[-1]
+        if action.startswith('photos?') or action.startswith('photo?'):
+            photo_requests.append((action,route.request.post_data))
+            data='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
+            return route.fulfill(json={'photos':[{'kind':'reference','data':data,'credit':'Example artist · Flickr via Openverse','license':'CC BY 2.0','link':'https://openverse.org/image/12345678-1234-1234-1234-000000000007','licenseLink':'https://creativecommons.org/licenses/by/2.0/'}]},headers={'Access-Control-Allow-Origin':'*'})
         if action in ['enable','disable']: enabled=action=='enable'
         answer='Sample reply'
         if action=='ask':
@@ -48,6 +52,15 @@ with sync_playwright() as p:
     t.get_by_text('Feedback saved. Morgan will treat this as a mild negative signal.').wait_for()
     assert len(requests)==count_before
     tap('Undo feedback')
+    t.locator('#ideaPhotoEditor .photoSource').select_option('openverse')
+    tap('Find reference photos')
+    t.get_by_role('button',name='Use photo 1 by Example artist · Flickr via Openverse').wait_for()
+    assert photo_requests==[('photos?choices=4&source=openverse','Example skillet')]
+    for width in [390,768,1024]:
+        t.set_viewport_size({'width':width,'height':1024})
+        assert t.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    t.get_by_role('button',name='Use photo 1 by Example artist · Flickr via Openverse').click()
+    assert t.evaluate("discovered.draft.photo.credit.includes('Flickr')")
     tap('Save to My Recipes')
     t.get_by_role('button',name='✓ Saved').wait_for()
     assert t.evaluate('JSON.stringify(state.inventory)')==before
@@ -70,6 +83,19 @@ with sync_playwright() as p:
         t.set_viewport_size({'width':width,'height':1024})
         assert t.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
         assert t.locator('#aiText').is_visible()
+    tap('My Recipes')
+    card=t.locator('.book').filter(has_text='Example skillet')
+    assert card.locator('.recipeTitle').is_visible()
+    assert card.locator('figcaption,.recipeSource,[data-action^=editR],[data-action^=delR]').count()==0
+    card.locator('.recipeTitle').click()
+    assert t.get_by_role('heading',name='Example skillet').is_visible()
+    assert t.locator('.cookingOverview figcaption').is_visible()
+    assert t.get_by_role('button',name='Edit',exact=True).is_visible()
+    assert t.get_by_role('button',name='Remove',exact=True).is_visible()
+    t.locator('.ratingBox select').select_option('5')
+    t.get_by_text('Rating saved',exact=True).wait_for()
+    assert t.evaluate('JSON.stringify(state.inventory)')==before
+    tap('Back to recipes')
     tap('Settings');tap('Disable AI');t.wait_for_function("!localStorage.getItem('mk-ai')")
     tap('Ask Morgan');assert t.locator('#aiText').count()==0
     assert not errors,errors
