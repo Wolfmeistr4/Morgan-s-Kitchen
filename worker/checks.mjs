@@ -324,20 +324,51 @@ async function liquorPhoto(query,signal){
  }catch{}
  return null
 }
+// Exact publisher match only. Never use a similar variation as the requested drink.
+async function couplePhoto(query,signal){
+ const slug=cocktailSlug(query)
+ if(!slug||slug.length>80)return null
+ const host='www.acouplecooks.com'
+ const key=value=>cocktailSlug(value).replace(/^(?:classic|best|the-best)-/,'')
+ for(const suffix of [slug,slug+'-cocktail']){
+  if(signal.aborted)break
+  try{
+   const {html,url}=await load(new URL('https://'+host+'/'+suffix+'/'),{signal,hostCheck:u=>u.hostname===host&&/^\/[a-z0-9-]+\/?$/.test(u.pathname)})
+   const recipe=readPage(html)
+   if(key(recipe.name)!==key(query))continue
+   for(const candidate of [recipe.image].flat().slice(0,3)){
+    try{
+     const u=allowed(imageAddress(imageCandidate(candidate),url).href)
+     if(u.hostname!==host||!u.pathname.startsWith('/wp-content/uploads/'))continue
+     const data=await imageData(u,{signal})
+     return {kind:'reference',data,credit:'A Couple Cooks',license:'',link:url.href,licenseLink:''}
+    }catch{}
+   }
+  }catch{}
+ }
+ return null
+}
 async function referencePhotos(query,limit,source,cocktail=false,notices=[],page=1){
- const publisher=source==='liquor'||(page===1&&source==='all'&&cocktail)?await liquorPhoto(query,AbortSignal.timeout(4000)):null
+ let publisher=source==='liquor'||(page===1&&source==='all'&&cocktail)?await liquorPhoto(query,AbortSignal.timeout(4000)):null
  if(page===1&&!publisher&&(source==='liquor'||source==='all'&&cocktail))notices.push('Liquor.com could not supply a matching photo.')
  if(source==='liquor')return publisher?[publisher]:[]
 
  const signal=AbortSignal.timeout(9000)
  if(source==='commons')return commonsPhotos(query,limit,signal,page)
+ const alternate=page===1&&source==='all'&&cocktail&&!publisher?couplePhoto(query,signal):Promise.resolve(null)
+ if(source==='couple'){
+  const photo=await couplePhoto(query,signal)
+  return photo?[photo]:[]
+ }
  const openverse=()=>openversePhotos(query,limit,signal,notices,page).catch(e=>{
   notices.push(e.message==='rate limit'?'Openverse is rate-limited. Try again later.':'Openverse search is unavailable.')
   if(source==='openverse')return []
   throw e
  })
  if(source==='openverse')return openverse()
- const results=await Promise.allSettled([commonsPhotos(query,limit,signal,page),openverse()])
+ const results=await Promise.allSettled([commonsPhotos(query,limit,signal,page),openverse(),alternate])
+ const fallback=results.pop()
+ if(!publisher)publisher=fallback.value
  if(results.every(r=>r.status==='rejected')&&!publisher)throw Error('Photo services unavailable')
  const [commons,other]=results.map(r=>r.status==='fulfilled'?r.value:[])
  const photos=publisher?[publisher]:[]
@@ -391,7 +422,7 @@ async function searchPhotos(query,signal,alternate,photos,limit,add,page){
 
 }
 
-const publishers={meal:['www.budgetbytes.com','www.recipetineats.com','www.acouplecooks.com'],cocktail:['www.acouplecooks.com','www.theeducatedbarfly.com']}
+const publishers={meal:['www.budgetbytes.com','www.loveandlemons.com','www.acouplecooks.com','www.spendwithpennies.com'],cocktail:['www.acouplecooks.com','www.moodymixologist.com','www.gastronomblog.com']}
 async function searchPublishers(kind,phrase){
  const hosts=publishers[kind],signal=AbortSignal.timeout(5500)
  const answers=await Promise.allSettled(hosts.map(async host=>{
@@ -436,10 +467,10 @@ async function recipes(kind,phrase){
 const signal=()=>AbortSignal.timeout(10000)
 const cases=new Map([
  ['/meal',()=>recipes('meal','chicken')],
- ['/cocktail',()=>recipes('cocktail','gimlet')],
+ ['/cocktail',()=>recipes('cocktail','gin')],
  ['/openverse',async()=>({photos:(await openversePhotos('Aviation cocktail',2,signal(),[],1)).length})],
  ['/commons',async()=>({photos:(await commonsPhotos('Aviation cocktail',2,signal(),1)).length})],
- ...['aviation','sazerac','gimlet'].map(name=>['/'+name,async()=>({publisher:'Liquor.com',photo:Boolean((await liquorPhoto(name,signal()))?.data)})])
+ ...['aviation','sazerac','gimlet'].map(name=>['/'+name,async()=>({credit:(await referencePhotos(name,1,'all',true))[0]?.credit||null})])
 ])
 return cases
 }
@@ -448,7 +479,7 @@ const recent=new Map()
 export default {async fetch(request){
  const {pathname,search}=new URL(request.url)
  if(request.method!=='GET'||search||(!cases.has(pathname)&&pathname!=='/'))return new Response(null,{status:404})
- if(pathname==='/')return Response.json({preview:'kitchen-search-02',checks:[...cases.keys()]})
+ if(pathname==='/')return Response.json({preview:'kitchen-search-03',checks:[...cases.keys()]})
  let entry=recent.get(pathname)
  if(!entry||Date.now()-entry.time>900000){
   const trace=[]
