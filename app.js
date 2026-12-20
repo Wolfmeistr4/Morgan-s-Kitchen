@@ -260,8 +260,8 @@ let version=(await r.text()).match(/Version ([0-9.]+)/)?.[1]
 if(!r.ok||!version)throw Error()
 let reg=await navigator.serviceWorker?.getRegistration()
 if(reg)await reg.update()
-msg.textContent='Installed 1.4.9 · Published '+version
-if(version!=='1.4.9'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
+msg.textContent='Installed 1.5.0 · Published '+version
+if(version!=='1.5.0'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
 }catch{msg.textContent='Could not check the server. Try again online.'}
 }
 
@@ -459,7 +459,7 @@ function photoThumb(r){
  return p&&validPhoto(p)?'<img class="photoThumb" loading="lazy" decoding="async" src="'+esc(p.data)+'" alt="">':''
 }
 function publisherReference(p){
- try{const u=new URL(p?.link);return p.kind==='reference'&&!p.license&&safePhotoLink(p.link)&&['liquor.com','www.liquor.com'].includes(u.hostname)&&(/^\/recipes\/[a-z0-9-]+\/?$/.test(u.pathname)||/^\/[a-z0-9-]+-\d+\/?$/.test(u.pathname))&&p.credit.startsWith('Liquor.com')}catch{return false}
+ try{const u=new URL(p?.link);return p.kind==='reference'&&!p.license&&safePhotoLink(p.link)&&((u.hostname==='brianlagerstrom.com'&&/^\/recipes\/[a-z0-9-]+\/?$/.test(u.pathname)&&p.credit==='Brian Lagerstrom')||(u.hostname==='www.acouplecooks.com'&&/^\/[a-z0-9-]+\/?$/.test(u.pathname)&&p.credit==='A Couple Cooks')||['liquor.com','www.liquor.com'].includes(u.hostname)&&(/^\/recipes\/[a-z0-9-]+\/?$/.test(u.pathname)||/^\/[a-z0-9-]+-\d+\/?$/.test(u.pathname))&&p.credit.startsWith('Liquor.com'))}catch{return false}
 }
 function photoFigure(r,style='',showCredit=true){
  const p=r?.photo
@@ -474,8 +474,8 @@ function photoEditor(photo,id){
  return `<div class="photoEditor" id="${id}"><div class="photoPreview">${photoFigure({name:'Recipe',photo})}</div>
  <label class="photoPicker">${photo?'Replace photo':'Add photo (optional)'}<input type="file" accept="image/*" onchange="pickPhoto(this)"></label>
  <button type="button" class="secondary" onclick="removePhoto(this)" ${photo?'':'hidden'}>Remove photo</button>
- <label>Photo search source<select class="photoSource"><option value="all">${cocktail?'All sources (Liquor.com first)':'All sources (Wikimedia + Openverse)'}</option>${cocktail?'<option value="liquor">Liquor.com only</option>':''}<option value="openverse">Openverse (Flickr and other collections)</option><option value="commons">Wikimedia Commons</option></select></label>
- <button type="button" class="secondary" onclick="findReferencePhoto(this)">Find reference photos</button>
+ <label>Photo search source<select class="photoSource"><option value="all">Best matches (multiple sources)</option>${cocktail?'<option value="liquor">Liquor.com only</option><option value="couple">A Couple Cooks only</option>':''}<option value="openverse">Openverse (Flickr and other collections)</option><option value="commons">Wikimedia Commons</option></select></label>
+ <button type="button" class="secondary" onclick="findReferencePhoto(this)">Find reference photos</button> <button type="button" class="secondary" onclick="photoFromPage(this)">Photo from recipe link</button>
  <div class="photoChoices" hidden></div>
  <small class="photoStatus" role="status">Photos stay on this device and in private backups.</small></div>`
 }
@@ -513,13 +513,30 @@ async function pickPhoto(input){
  }catch(e){if(el.isConnected&&rev===el.photoRev)status.textContent=e.message||'Could not read this photo.'}
  finally{if(rev===el.photoRev)el.photoBusy=false;input.value=''}
 }
-async function findReferencePhoto(btn){
+async function photoFromPage(btn){
+ const el=btn.closest('.photoEditor'),status=el.querySelector('.photoStatus')
+ if(el.photoBusy)return
+ const raw=prompt('Paste a public HTTPS recipe page. The importer will request the page and its photo for private reference. This leaves your recipe unchanged.')
+ if(!raw)return
+ const rev=el.photoRev=(el.photoRev||0)+1
+ el.photoBusy=true;btn.disabled=true
+ try{
+  const page=cleanAddress(raw);page.search=''
+  status.textContent='Checking the recipe page…'
+  const {photo}=await onlineRecipe(page)
+  if(!el.isConnected||el.photoRev!==rev)return
+  if(!photo||!validPhoto(photo)||photo.kind!=='source'||!photo.link)throw Error('No usable photo on this page. Try another recipe link or add a photo from your device.')
+  showChoices(el,'recipe page',[photo],true)
+ }catch(e){if(el.photoRev===rev)status.textContent=e.message}
+ finally{if(el.photoRev===rev)el.photoBusy=false;btn.disabled=false}
+}
+async function findReferencePhoto(btn,more=false){
  const el=btn.closest('.photoEditor'),status=el.querySelector('.photoStatus')
  const form=el.closest('form'),suggested=el.id==='ideaPhotoEditor'?discovered?.draft.name:form?.elements.namedItem('name')?.value||form?.elements.namedItem('title')?.value
  const cocktail=el.id==='mixPhotoEditor'||(el.id==='ideaPhotoEditor'&&discovered?.kind==='cocktail')
- const source=el.querySelector('.photoSource')?.value||'all'
- const provider=({all:cocktail?'Liquor.com first, then Wikimedia Commons and Openverse':'Wikimedia Commons and Openverse',liquor:'Liquor.com',commons:'Wikimedia Commons',openverse:'Openverse (Flickr and other collections)'})[source]||'the selected photo service'
- const q=prompt('Find a reference photo using '+provider+'. Only the search phrase you enter is shared with the selected search service(s); the photo may not depict the exact recipe.'+((source==='liquor'||(source==='all'&&cocktail))?' Publisher photos are for your private reference; reuse rights are not verified.':'')+' Enter a dish or drink name.',cocktail&&suggested&&!/cocktail/i.test(suggested)?suggested+' cocktail':suggested||'')
+ const source=more?el.lastSearch.source:el.querySelector('.photoSource')?.value||'all'
+ const provider=({all:cocktail?'A Couple Cooks, Wikimedia Commons and Openverse':'Brian Lagerstrom, Wikimedia Commons and Openverse',liquor:'Liquor.com',couple:'A Couple Cooks',commons:'Wikimedia Commons',openverse:'Openverse (Flickr and other collections)'})[source]||'the selected photo service'
+ const q=more?el.lastSearch.phrase:prompt('Find a reference photo using '+provider+'. Only the search phrase you enter is shared with the selected search service(s); the photo may not depict the exact recipe.'+((source==='couple'||source==='liquor'||source==='all')?' Publisher photos are for your private reference; reuse rights are not verified.':'')+' Enter a dish or drink name.',cocktail&&suggested&&!/cocktail/i.test(suggested)?suggested+' cocktail':suggested||'')
  if(q===null||!q.trim())return
  const phrase=q.trim()
  if(phrase.length>100){status.textContent='Enter a shorter name.';return}
@@ -528,11 +545,17 @@ async function findReferencePhoto(btn){
  const rev=el.photoRev=(el.photoRev||0)+1
  clearChoices(el);btn.disabled=true;el.photoBusy=true;status.textContent='Looking for reference photos…'
  try{
-  const response=await fetch(host+(source==='commons'?'/photo':'/photos')+'?choices=4&source='+encodeURIComponent(source)+(cocktail&&source==='all'?'&kind=cocktail':''),{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token},body:phrase,credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(16000)})
+  const response=await fetch(host+(source==='commons'?'/photo':'/photos')+'?choices=4&source='+encodeURIComponent(source)+(source==='all'?(cocktail?'&kind=cocktail':'&kind=meal'):'')+(more?'&page=2':''),{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token},body:phrase,credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(16000)})
   if(!response.ok)throw Error(({401:'Check the importer key in Settings.',403:'The photo service needs an update or connection check. Try Wikimedia Commons or add your own photo.',429:'Photo service is busy. Try again later.',502:'The photo service could not be reached. Try another source later or add your own photo.'})[response.status]||'Reference photo unavailable.')
   const result=await response.json()
   if(!el.isConnected||rev!==el.photoRev)return
-  showChoices(el,phrase,Array.isArray(result.photos)?result.photos:[result.photo])
+  const choices=await rankReferencePhotos(Array.isArray(result.photos)?result.photos:[result.photo])
+  if(!el.isConnected||rev!==el.photoRev)return
+  showChoices(el,phrase,choices)
+  if(!more&&source!=='couple'&&source!=='liquor'&&el.choices.length&&el.querySelector('.photoChoices').insertAdjacentHTML){
+   el.lastSearch={phrase,source}
+   el.querySelector('.photoChoices').insertAdjacentHTML('beforeend','<button type="button" class="secondary" onclick="findReferencePhoto(this,true)">More photos</button>')
+  }
   if(Array.isArray(result.notices))status.textContent+=' '+result.notices.join(' ')
  }catch(e){if(el.isConnected&&rev===el.photoRev)status.textContent=e.message||'Reference photo unavailable.'}
  finally{if(rev===el.photoRev)el.photoBusy=false;btn.disabled=false}
@@ -542,11 +565,28 @@ function clearChoices(el){
  const box=el.querySelector('.photoChoices')
  if(box){box.hidden=true;box.innerHTML=''}
 }
-function showChoices(el,phrase,results){
+async function rankReferencePhotos(photos){
+ if(typeof Image==='undefined')return photos
+ const ranked=await Promise.all(photos.slice(0,4).map(async photo=>{
+  if(!validPhoto(photo)||!photo)return null
+  try{
+   const image=new Image()
+   image.src=photo.data
+   if(image.decode)await image.decode()
+   const w=image.naturalWidth,h=image.naturalHeight
+   if(!w||!h)return null
+   // Favor detail remaining after the card's landscape crop.
+   const width=Math.min(w,h*1.6)
+   return {photo,score:Math.min(width,960)+(publisherReference(photo)?120:0)}
+  }catch{return null}
+ }))
+ return ranked.filter(Boolean).sort((a,b)=>b.score-a.score).map(x=>x.photo)
+}
+function showChoices(el,phrase,results,page=false){
  clearChoices(el)
  const status=el.querySelector('.photoStatus'),box=el.querySelector('.photoChoices')
  for(const p of results){
-  if(p?.kind==='reference'&&validPhoto(p)&&p.link&&(p.license||publisherReference(p))&&!el.choices.some(x=>x.data===p.data||x.link===p.link)&&p.data!==el.photo?.data&&p.link!==el.photo?.link)el.choices.push(p)
+  if(p&&validPhoto(p)&&p.link&&(page?p.kind==='source':p.kind==='reference'&&(p.license||publisherReference(p)))&&!el.choices.some(x=>x.data===p.data||x.link===p.link)&&p.data!==el.photo?.data&&p.link!==el.photo?.link)el.choices.push(p)
   if(el.choices.length===4)break
  }
  const n=el.choices.length
@@ -569,9 +609,18 @@ function discardReference(btn){
 function initPhotoEditor(id,photo){const el=$(id);if(el){el.photo=photo||null;el.photoRev=0;el.photoBusy=false}}
 function editorPhoto(id){const el=$(id);if(el?.photoBusy)throw Error('Wait for the photo to finish preparing.');return el?.photo||null}
 
+function creditedPaste(url){
+ const source=webSource(url)
+ return {kind:'pasted',label:'User-provided copy · '+source.label.slice(0,120),url:source.url}
+}
+function searchAllrecipes(){
+ const words=prompt('What would you like to search for on Allrecipes? Only the words you enter will be sent to Allrecipes.')?.trim()
+ if(words)window.open('https://www.allrecipes.com/search?q='+encodeURIComponent(words),'_blank','noopener,noreferrer')
+}
 function importUI(){
 return `<details class="panel"><summary>Import from a website</summary>
-<p>Paste a public HTTPS recipe link from any publisher. Use the recipe page itself, not a search or share link. If the site blocks access, copy the recipe into the box below, including its Ingredients and Instructions headings.</p>
+<p><button type="button" class="secondary" onclick="searchAllrecipes()">Search Allrecipes ↗</button> <a href="https://www.allrecipes.com/" rel="noopener noreferrer" target="_blank">Browse Allrecipes ↗</a> · <a href="https://brianlagerstrom.com/" rel="noopener noreferrer" target="_blank">Browse Brian Lagerstrom ↗</a></p>
+<p>Paste a public HTTPS recipe link from any publisher. Use the recipe page itself, not a search or share link. If the site blocks access, copy the recipe into the box below, including its Ingredients and Directions headings. Keep the original URL above the pasted text to credit the source.</p>
 <label>Recipe URL<input id="recipeURL" type="url" placeholder="https://…"></label>
 <label>Or paste the recipe<textarea id="recipeCopy" placeholder="Recipe title&#10;Serves 4&#10;Ingredients&#10;1 cup rice&#10;Instructions&#10;1. …"></textarea></label>
 <label>Or open a saved HTML page<input type="file" id="pageFile" accept=".html,.htm,text/html"></label><small>Pasted text takes priority, then a saved page, then the URL. Online imports also try to include the source photo. Set up live imports in Settings. Three sample links also have offline adaptations.</small><br><button onclick="readRecipe(this)">Preview in editor</button><p role="status" id="importMsg"></p></details>`
@@ -734,6 +783,7 @@ async function readRecipe(button){
  r.reason=reason;importSource={kind:'adapted',label:r.source,url:address.href}
  }
  }
+  if(importSource?.kind==='pasted'&&url)importSource=creditedPaste(url)
   if(!f.isConnected)return
  let raw=linesOf(r.recipeIngredient),instructions=linesOf(r.recipeInstructions)
  if(!raw.length||!instructions.length)throw Error('Check that the ingredients and directions are included.')
@@ -753,7 +803,7 @@ async function readRecipe(button){
  f.closest('details').open=true
  $('reviewImport').hidden=false
  $('originalLines').textContent=raw.join('\n')
- $('draftSource').textContent=r.live?'Live import · '+r.live+' · ':r.source?(r.reason||'')+' Included adaptation from '+r.source+' · not a live download. ':'';$('parseReport').textContent=raw.length+' ingredient lines · '+instructions.length+' steps. '+(el.servings.value?'':'Check yield '+(r.recipeYield||'')+'. ')+(el.minutes.value?'':'Enter total minutes. ')+raw.filter(x=>!parseLine(x).qty).length+' amounts left blank. Review before saving.'
+ $('draftSource').textContent=importSource?.kind==='pasted'&&importSource.url?importSource.label+' · ':r.live?'Live import · '+r.live+' · ':r.source?(r.reason||'')+' Included adaptation from '+r.source+' · not a live download. ':'';$('parseReport').textContent=raw.length+' ingredient lines · '+instructions.length+' steps. '+(el.servings.value?'':'Check yield '+(r.recipeYield||'')+'. ')+(el.minutes.value?'':'Enter total minutes. ')+raw.filter(x=>!parseLine(x).qty).length+' amounts left blank. Review before saving.'
  msg.textContent='Draft ready. Nothing saved yet.'
  f.scrollIntoView({block:'start'})
  }catch(e){msg.textContent=e instanceof TypeError||e.name==='TimeoutError'?'Could not read this site directly. Paste the recipe text instead.':e.message}
@@ -1596,7 +1646,7 @@ function ideaCard(){
  const gaps=ideaGaps(kind,d)
  const parts=d.items||d.ingredients,feedback=feedbackFor(kind,d),saved=alreadySaved(kind,d)
  return `<article class="newIdea"><small>NEW ${drink?'COCKTAIL':'MEAL'}</small><h3>${esc(d.name)}</h3>
- ${sourceHTML(d)}<p>${esc(why)}</p>${saved?photoFigure(d):photoEditor(d.photo,'ideaPhotoEditor')}${drink?'':`<p>${d.minutes} min · Serves ${d.servings} · ${esc(d.equipment.join(', ')||'No special equipment listed')}</p>`}
+ ${sourceHTML(d)}<p>${esc(why)}</p>${saved?photoFigure(d):photoEditor(d.photo,'ideaPhotoEditor')}${drink?'':`<p>${d.minutes?d.minutes+' min':'Time unknown'} · Serves ${d.servings} · ${esc(d.equipment.join(', ')||'No special equipment listed')}</p>`}
  ${!drink&&specialty(d).length?'<p class="special">Special equipment · '+esc(specialty(d).join(', '))+'</p>':''}
  <strong>${gaps.length?'Check or buy · '+esc(gaps.map(g=>g.name).join(', ')):'All required ingredients listed in stock'}</strong>
  <ul>${parts.map(i=>`<li>${esc(drink?barMeasure(i):i.qty===null?'As needed ·':num(i.qty)+(i.unit==='each'?'':' '+i.unit))} ${esc(i.name)}</li>`).join('')}${d.garnish?'<li>Optional · '+esc(d.garnish)+'</li>':''}</ul>
@@ -1678,6 +1728,21 @@ function discoveryPayload(kind,q,prefs,only,includeLearned=false){
 // The publisher's actual recipe is fetched and parsed when the user asks.
 const publishedIndex={
  meal:[
+ ['Chicken Piccata','chicken|lemon|capers','https://brianlagerstrom.com/recipes/chicken-piccata/'],
+ ['Blackened Chicken Alfredo','chicken|pasta|cream','https://brianlagerstrom.com/recipes/blackened-chicken-alfredo/'],
+ ['Chicken Marsala with Creamy Polenta','chicken|mushrooms|polenta','https://brianlagerstrom.com/recipes/chicken-marsala/'],
+ ['Creamy Tortellini Soup','tortellini|spinach|tomato','https://tastesbetterfromscratch.com/creamy-tomato-and-spinach-tortellini-soup/'],
+ ["Garlic Shrimp and Orzo Skillet", "shrimp|orzo|garlic", "https://www.budgetbytes.com/garlic-shrimp-and-orzo-skillet/"],
+ ["Lemon Garlic Shrimp and Rice", "shrimp|rice|lemon", "https://www.budgetbytes.com/one-pot-lemon-garlic-shrimp-and-rice/"],
+ ["Shrimp Scampi", "shrimp|garlic|butter", "https://www.budgetbytes.com/shrimp-scampi/"],
+ ["Beef and Cabbage Stir Fry", "beef|cabbage", "https://www.budgetbytes.com/beef-cabbage-stir-fry/"],
+ ["Beef Taco Skillet", "beef|taco", "https://www.budgetbytes.com/beef-taco-skillet/"],
+ ["Glazed Pork Chops", "pork|chops", "https://www.budgetbytes.com/glazed-pork-chops/"],
+ ["Slow Cooker Carnitas", "pork|carnitas", "https://www.budgetbytes.com/slow-cooker-carnitas/"],
+ ["Smothered Pork Chops", "pork|chops", "https://www.budgetbytes.com/smothered-pork-chops/"],
+ ["Mushroom Rice", "mushrooms|rice", "https://www.budgetbytes.com/mushroom-rice/"],
+ ["Stuffed Mushrooms", "mushrooms", "https://www.budgetbytes.com/stuffed-mushrooms/"],
+ ["Creamy Mushroom Chicken", "mushrooms|chicken", "https://www.budgetbytes.com/creamy-garlic-mushroom-chicken/"],
  ['Southwest Chicken Skillet','chicken|rice|beans|salsa','https://www.budgetbytes.com/southwest-chicken-skillet/'],
  ['One Pot Teriyaki Chicken and Rice','chicken|rice|teriyaki','https://www.budgetbytes.com/one-pot-teriyaki-chicken-and-rice/'],
  ['One Pot Lemon Artichoke Chicken and Rice','chicken|rice|lemon|artichoke','https://www.budgetbytes.com/one-pot-lemon-artichoke-chicken-and-rice/'],
@@ -1717,13 +1782,17 @@ const publishedIndex={
 const sourceModes=['Prefer published recipes','Published recipes only','AI-generated only']
 function sourceMode(){const value=localStorage.getItem('mk-recipe-source');return sourceModes.includes(value)?value:sourceModes[0]}
 function publishedTerms(q){return (norm(q).match(/[a-z]{3,}/g)||[]).filter(x=>!['surprise','something','new','recipe','meal','cocktail','drink','make','with','using','want','like','the','for','please','dinner','lunch','breakfast','tasty','delicious','easy','good','simple','something','and','that','have','some','tonight','today','morgan','can','what','minutes','under','quick','from','ingredients','hand','use'].includes(x))}
+function publishedMatch(text,term){
+ // Avoid matching gin in ginger, or rum in crumbs.
+ return term.length>3?text.includes(term):text.split(/[^a-z0-9]+/).some(w=>w===term||w===term+'s')
+}
 function publishedLinks(kind,q){
  const terms=publishedTerms(q),p=tasteProfile(), learned=learningEnabled()?learnedProfile(kind):[]
  const stock=state.inventory.filter(i=>i.qty>0&&(!i.expiry||i.expiry>=today()))
  const prior=catalog(kind).concat(recentIdeas.filter(i=>i.kind===kind).map(i=>i.draft))
  return publishedIndex[kind].filter(([name])=>!prior.some(r=>ideaKey(r.name)===ideaKey(name))).map(([name,tags,url])=>{
   const parts=tags.split('|').map(name=>({name,qty:1,unit:'each'})),hay=norm(name+' '+tags)
-  const hit=terms.filter(t=>hay.includes(t)).length
+  const hit=terms.filter(t=>publishedMatch(hay,t)).length
   const onHand=parts.filter(i=>stock.some(x=>norm(x.name).includes(norm(i.name))||norm(i.name).includes(norm(x.name)))).length
   const mock=kind==='meal'?{name,ingredients:parts,tags,minutes:0,equipment:[]}:{name,items:parts,tags:[]}
   const fit=tasteFit({name,parts,recipe:kind==='meal'?mock:null,rating:0},p).score+learnedFit(kind,mock,learned)
@@ -1734,17 +1803,20 @@ function parsePublished(kind,r,address){
  const drink=kind==='cocktail',name=String(r.name||'').trim(),steps=linesOf(r.recipeInstructions),raw=linesOf(r.recipeIngredient)
  const servings=String(r.recipeYield||'').match(/^\s*(\d+)(?:\s+(?:servings?|cocktails?|drinks?|portions?))?\s*$/i)
  const time=String(r.totalTime||'').match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/i)
- if(!name||name.length>150||!steps.length||!raw.length||raw.length>35||!servings||Number(servings[1])<1||Number(servings[1])>100||(!drink&&!time))throw Error('Recipe needs manual review.')
+ if(!name||name.length>150||!steps.length||!raw.length||raw.length>35||!servings||Number(servings[1])<1||Number(servings[1])>100)throw Error('Recipe needs manual review.')
  const yieldQty=Number(servings[1]),garnish=[]
  const parts=[]
  for(let line of raw){
+  if(drink&&/^(?:for (?:the )?garnish|to garnish)\s*:/i.test(line)){garnish.push(line.slice(line.indexOf(':')+1).trim());continue}
+  if(drink&&/,\s*for (?:the )?garnish$/i.test(line)){garnish.push(line.split(',').slice(0,-1).join(','));continue}
   if(drink&&/^(?:garnish\s*:|optional garnish\s*:)/i.test(line)){garnish.push(line.replace(/^[^:]+:\s*/,''));continue}
-  if(drink&&/^(?:ice|ice cubes)$/i.test(line))continue
+  if(drink&&/^(?:ice|ice cubes|ice,? for (?:serving|shaking|stirring))$/i.test(line))continue
   // A cocktail ounce is fluid, not a weight; normalize dashes separately.
-  let i=parseLine(drink?line.replace(/\b(?:fluid ounces?|fl\.?\s*oz\.?)(?=\s)/gi,'oz').replace(/\bdashes\b/gi,'dash'):line)
+  let i=parseLine(drink?line.replace(/\s*\(\d+(?:\.\d+)?\s*(?:ml|milliliters?)\)\s+/gi,' ').replace(/\b(?:fluid ounces?|fl\.?\s*oz\.?)(?=\s)/gi,'oz').replace(/\bdashes\b/gi,'dash'):line)
   if(!drink&&!i.qty&&/^(?:(?:a )?pinch (?:of )?)?(?:(?:kosher|sea|table|black|freshly ground|ground) )*(?:salt|pepper|salt and pepper|red pepper flakes)(?:,? (?:to taste|as needed))?$/i.test(line.trim())){
    parts.push({name:line.trim(),unit:'each',qty:null});continue
   }
+  if(!drink&&!i.qty&&/^[a-zA-Z]/.test(line)&&!/[0-9]/.test(line)){parts.push({name:line.trim(),unit:'each',qty:null});continue}
   if(!i.qty||!i.name||/^\d/.test(i.name)||/\b(?:to taste|as needed|for serving)\b/i.test(i.name))throw Error('Ingredient amount needs review.')
   if(drink){
    if(i.unit==='each'&&/^dash\b/i.test(i.name)){i.name=i.name.replace(/^dash\s+/i,'');i.unit='dash'}
@@ -1761,12 +1833,37 @@ function parsePublished(kind,r,address){
  const draft=drink?{name,items:parts,method:steps.join('\n'),garnish:garnish.join(', '),tags:linesOf(r.recipeCategory),source}:
   {name,ingredients:parts,instructions:steps.join('\n'),minutes,servings:yieldQty,tags:String(r.recipeCategory||''),equipment:linesOf(r.tool),source}
  if(drink&&(yieldQty!==1||!drinkValid(draft)))throw Error('Only single cocktails can be imported automatically.')
- if(!drink&&minutes<1)throw Error('Missing cook time.')
+
  if(validPhoto(r.photo)&&r.photo)draft.photo=r.photo
  if(alreadySaved(kind,draft)||recentIdeas.some(i=>i.kind===kind&&similarIdea(kind,i.draft,draft)))throw Error('Already in collection.')
- return {kind,draft,steps,why:'A published recipe from '+source.label+'. Review the original page and quantities before making or saving.'}
+ return {kind,draft,steps,why:'A published recipe from '+source.label+'. Review the original page and quantities before saving. Blank amounts are skipped for shopping and inventory.'}
 }
-async function findPublished(kind,urls,q,only){
+async function liveLinks(kind,q,notes,search){
+ if(typeof prompt!=='function')return []
+ const sites=kind==='meal'?'Brian Lagerstrom, Tastes Better From Scratch, Budget Bytes, Love and Lemons, A Couple Cooks and Spend With Pennies':'A Couple Cooks, Moody Mixologist and Gastronom'
+ const hint=publishedTerms(q).slice(0,3).join(' ')||state.inventory.find(i=>i.qty>0&&(!i.expiry||i.expiry>=today())&&(kind==='meal'||knownBottle(i.name)))?.name||''
+ const phrase=prompt('Search '+sites+' for published recipes. Only these words go to their search services. Cancel to use the built-in directory only.',hint)?.trim()
+ if(!phrase)return []
+ search.words=phrase
+ if(phrase.length>80)throw Error('Use up to 80 characters for publisher search.')
+ const host=localStorage.getItem('mk-host'),token=localStorage.getItem('mk-key')
+ if(!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(host)||!token)throw Error('Check the importer connection.')
+ try{
+  const response=await fetch(host+'/search?kind='+kind,{method:'POST',body:phrase,headers:{Authorization:'Bearer '+token},redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(7500)})
+  if(!response.ok)throw Error()
+  const {hits,unavailable}=await response.json()
+  if(unavailable.length)notes.push('Search unavailable at '+unavailable.join(', ')+'.')
+  if(!hits.length)notes.push('No live search matches.')
+  const terms=publishedTerms(phrase),prior=catalog(kind).concat(recentIdeas.filter(i=>i.kind===kind).map(i=>i.draft))
+  return hits.filter(h=>!prior.some(r=>ideaKey(r.name)===ideaKey(h.title)||r.source?.url===h.url)).map(h=>{
+   const title=norm(h.title)
+   const score=(h.url.startsWith('https://brianlagerstrom.com/recipes/')?2:0)+terms.filter(t=>publishedMatch(title,t)).length*10+state.inventory.filter(i=>i.qty>0&&title.includes(norm(i.name))).length
+   return {...h,score}
+  }).sort((a,b)=>b.score-a.score).map(h=>h.url)
+ }catch{notes.push('Live publisher search unavailable.');return []}
+}
+
+async function findPublished(kind,urls,q,only,notes=[]){
  const unique=[...new Set(urls.filter(x=>typeof x==='string'&&x.length<=2048))].slice(0,3)
  const results=await Promise.allSettled(unique.map(async url=>{
   const address=cleanAddress(url)
@@ -1775,13 +1872,14 @@ async function findPublished(kind,urls,q,only){
   const gaps=ideaGaps(kind,d),p=tasteProfile(),fit=tasteFit({name:d.name,parts,recipe:kind==='meal'?d:null,rating:0},p).score
   const terms=publishedTerms(q),hay=norm([d.name,d.tags,...parts.map(i=>i.name)].join(' '))
   const limit=norm(q).match(/(?:under|within|less than|at most|max)\s+(\d+)\s*(?:min|minutes)/)
-  if(kind==='meal'&&limit&&d.minutes>Number(limit[1]))throw Error('Too long.')
-  const relevance=terms.filter(t=>hay.includes(t)).length
+  if(kind==='meal'&&limit&&(!d.minutes||d.minutes>Number(limit[1])))throw Error('Too long.')
+  const relevance=terms.filter(t=>publishedMatch(hay,t)).length
   if(only&&gaps.length||terms.length&&!relevance||fit<=-20)throw Error('Not a good match.')
   if(!terms.length&&gaps.length===parts.length)throw Error('No ingredients match.')
   const learned=learningEnabled()?learnedFit(kind,d,learnedProfile(kind)):0
   return {idea,score:relevance*15+(parts.length-gaps.length)/parts.length*18-gaps.length*2+fit+learned}
  }))
+ for(const r of results)if(r.status==='rejected'&&!notes.includes(r.reason.message))notes.push(r.reason.message)
  return results.filter(r=>r.status==='fulfilled').map(r=>r.value).sort((a,b)=>b.score-a.score)[0]?.idea
 }
 function showIdea(idea,out,q){
@@ -1798,7 +1896,7 @@ function aiPanel(){
  <button id="modeDrink" aria-pressed="${discoveryKind==='cocktail'}" onclick="chooseDiscovery('cocktail')">New cocktail</button></div>
  <p>Discover a recipe outside your collection. Review it before saving.</p><small>Chat responses are AI-generated; published recipe links are verified in New meal or New cocktail.</small>
  <textarea id="aiText" aria-label="Request for Morgan" maxlength="700" placeholder="${discoveryKind?'Optional · What are you in the mood for?':'What could I cook tonight?'}"></textarea>
- <div id="stockOnly" ${discoveryKind?'':'hidden'}><label>Recipe source<select id="recipeSourceMode" onchange="localStorage.setItem('mk-recipe-source',this.value)">${opts(sourceModes,sourceMode())}</select></label><label class="mkCheck"><input type="checkbox" id="onlyHave"> Only use ingredients on hand</label><small>Published recipes are checked first through the importer without AI credits. Only recipe page addresses are shared with publishers. If none fit, the default mode may use AI to find more links or create a recipe.</small></div>
+ <div id="stockOnly" ${discoveryKind?'':'hidden'}><label>Recipe source<select id="recipeSourceMode" onchange="localStorage.setItem('mk-recipe-source',this.value)">${opts(sourceModes,sourceMode())}</select></label><label class="mkCheck"><input type="checkbox" id="onlyHave"> Only use ingredients on hand</label><small>Published recipes are checked first through the importer without AI credits. Confirm search words before sharing them with publishers. The importer checks up to six recipe pages. If none fit, Morgan asks before using AI.</small></div>
  <label class="mkCheck"><input type="checkbox" id="aiTaste" ${sharing()?'checked':''} onchange="shareChoice(this.checked)"> Include my taste and learned preferences</label>
  <p><small>Sharing choice remembered on this device. Learned feedback stays local unless you check the box; only a compact summary is shared. Sending shares your request, selected stock, ratings and matching items with OpenAI. Discovery includes a limited selection of saved titles; the full collection is checked here before saving. Chat includes the previous exchange.</small></p>
  <div class="row"><button id="aiSend" onclick="sendAI()">${discoveryKind?'Suggest a new '+discoveryKind:'Send to Morgan'}</button>
@@ -1817,10 +1915,16 @@ async function sendAI(){
   const mode=sourceMode(),prefer=kind&&mode!==sourceModes[2]
   if(prefer){
    out.textContent='Checking published recipes…'
-   const idea=await findPublished(kind,publishedLinks(kind,q),q,only)
+   const notes=[],search={words:q},links=await liveLinks(kind,q,notes,search)
+   const lookup=search.words+' '+(q.match(/(?:under|within|less than|at most|max)\s+\d+\s*min(?:utes)?/i)?.[0]||'')
+   if(rev!==aiContextRev||out!==$('aiReply'))return
+   const pool=[...new Set([...links,...publishedLinks(kind,lookup)])].slice(0,6)
+   let idea=await findPublished(kind,pool.slice(0,3),lookup,only,notes)
+   if(!idea&&pool.length>3&&rev===aiContextRev&&out===$('aiReply'))idea=await findPublished(kind,pool.slice(3),lookup,only,notes)
    if(!aiOn()||out!==$('aiReply')||rev!==aiContextRev)return
    if(idea){showIdea(idea,out,q);return}
-   if(mode===sourceModes[1])throw Error('No suitable published recipe found. Try a different ingredient or allow AI fallback.')
+   const reason='No suitable published recipe found. '+(notes.slice(0,4).join(' ')||'Try another ingredient.')
+   if(mode===sourceModes[1]||!confirm(reason+' Generate an AI fallback using your AI credits?'))throw Error(reason)
    out.textContent='Looking for other published recipes or an AI fallback…'
   }
   const matches=kind?[]:localIdeas(q+' '+(aiTurn?.question||'')).slice(0,3).map(x=>({
@@ -1900,7 +2004,7 @@ if(screen==='Meal Planner')h=calendar();
 if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}<label class="mkCheck"><input type="checkbox" name="shoppingOnly"> Shopping only · skip inventory</label><div class="amountFields">${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div><span class="stapleNote" hidden>Buy as needed · no quantity</span></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span>${i.shoppingOnly?`<p>Shopping only · ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:(i.bottle||stocked(i.name))?`<form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:`<p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>`}${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
 if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
 if(screen==='Ask Morgan'){const learned=learningEnabled()?learnedProfile('meal'):[];let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),rating=mealScore(r)||3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10+learnedFit('meal',r,learned)}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${aiPanel()}${ideaPanel()}${tasteSettings()}${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel">${photoFigure(r)}<h2>${esc(r.name)}</h2>${sourceHTML(r)}<p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
-if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${tasteSettings()}${learningSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.4.9</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your kitchen data, recipe photos, taste profile and feedback. Keep the file private. Sharing choices and credentials stay on this device.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').classList.toggle('settingsPage',screen==='Settings');$('main').innerHTML=h;if(screen==='My Recipes'){initPhotoEditor('recipePhotoEditor',recipe(editRecipe)?.photo);$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1'}if(screen==='Ask Morgan'&&discovered)initPhotoEditor('ideaPhotoEditor',discovered.draft.photo);if(screen==='Shopping List')refreshCart();
+if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${tasteSettings()}${learningSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.5.0</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your kitchen data, recipe photos, taste profile and feedback. Keep the file private. Sharing choices and credentials stay on this device.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').classList.toggle('settingsPage',screen==='Settings');$('main').innerHTML=h;if(screen==='My Recipes'){initPhotoEditor('recipePhotoEditor',recipe(editRecipe)?.photo);$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1'}if(screen==='Ask Morgan'&&discovered)initPhotoEditor('ideaPhotoEditor',discovered.draft.photo);if(screen==='Shopping List')refreshCart();
 if(screen==='Settings')controlAI('status')
 bindGroups()
 for(let f of document.querySelectorAll('form#ingredient,form#manual')){
@@ -1908,10 +2012,10 @@ for(let f of document.querySelectorAll('form#ingredient,form#manual')){
 }
 }
 function recipeCard(r){
- return `<article class="panel book" data-action="cook:${esc(r.id)}" data-match="${esc(norm([r.name,r.tags,...r.ingredients.map(i=>i.name)].join(' ')))}">${photoFigure(r,'',false)}<h2><button type="button" class="recipeTitle" data-action="cook:${esc(r.id)}">${esc(r.name)}</button></h2><p>${r.minutes} min · ${r.servings} serving${r.servings===1?'':'s'} · <span class="currentRating">${starsFor(r)}</span></p></article>`
+ return `<article class="panel book" data-action="cook:${esc(r.id)}" data-match="${esc(norm([r.name,r.tags,...r.ingredients.map(i=>i.name)].join(' ')))}">${photoFigure(r,'',false)}<h2><button type="button" class="recipeTitle" data-action="cook:${esc(r.id)}">${esc(r.name)}</button></h2><p>${r.minutes?r.minutes+' min':'Time unknown'} · ${r.servings} serving${r.servings===1?'':'s'} · <span class="currentRating">${starsFor(r)}</span></p></article>`
 }
 function cookingHeader(r){
- return `<div class="row cookingActions">${btn('Back to recipes','go:My Recipes')}${btn('Edit','editR:'+r.id)}${btn('Remove','delR:'+r.id,'danger')}</div><h1>${esc(r.name)}</h1><section class="panel cookingOverview">${photoFigure(r)}${sourceHTML(r)}${r.tags?`<p class="recipeTags"><small>${esc(r.tags)}</small></p>`:''}<p>${r.minutes} min · ${r.servings} serving${r.servings===1?'':'s'}</p><div class="ratingBox">${ratingPicker(r,true)}<small>Rate or update this recipe without recording a meal or changing inventory.</small><small class="ratingStatus" role="status"></small></div></section>`
+ return `<div class="row cookingActions">${btn('Back to recipes','go:My Recipes')}${btn('Edit','editR:'+r.id)}${btn('Remove','delR:'+r.id,'danger')}</div><h1>${esc(r.name)}</h1><section class="panel cookingOverview">${photoFigure(r)}${sourceHTML(r)}${r.tags?`<p class="recipeTags"><small>${esc(r.tags)}</small></p>`:''}<p>${r.minutes?r.minutes+' min':'Time unknown'} · ${r.servings} serving${r.servings===1?'':'s'}</p><div class="ratingBox">${ratingPicker(r,true)}<small>Rate or update this recipe without recording a meal or changing inventory.</small><small class="ratingStatus" role="status"></small></div></section>`
 }
 function cook(id,k){let r=recipe(id);if(!r)return;let s=k?state.plan[k].servings:r.servings;$('main').innerHTML=`${cookingHeader(r)}${form('cook',`<label>Batch size<select name="servings">${batchOptions(r,s)}</select></label><details open><summary>Ingredients &amp; equipment</summary><div id="scaled"></div><p>${esc(r.equipment.join(' · '))}</p></details>${guide(r)}<label>Servings saved as leftovers<input name="left" type="number" value="0" min="0" step="1" required></label><label>Cooking notes</label><textarea name="notes"></textarea><p>Confirming deducts available ingredients and records this meal. Check quantities before confirming.</p>`,'Record cooked meal')} ${btn('Cancel','go:My Recipes')}`;let f=$('cook');f.dataset.id=id;f.dataset.plan=k||'';let update=()=>{$('scaled').innerHTML='<h2>Scaled ingredients</h2>'+needs([{recipe:r,servings:Number(f.elements.servings.value)}]).concat(r.ingredients.filter(i=>i.qty===null)).map(i=>`<p>${esc(i.name)} · ${quantity(i.qty,i.unit)}</p>`).join('')};f.elements.servings.onchange=f.elements.servings.oninput=update;update();window.scrollTo(0,0)}
 function sample(){let s=blank();s.inventory=[['Eggs',6,'each',7],['Spinach',100,'g',2],['Rice',500,'g',30],['Chicken breast',200,'g',3],['Olive oil',1,'available',null]].map(([name,qty,unit,n])=>({id:uid(),name,qty,unit,expiry:n===null?'':offset(today(),n)}));s.recipes=[{id:uid(),name:'Spinach omelet',servings:1,minutes:15,tags:'Breakfast',equipment:['Skillet'],ingredients:[{name:'Eggs',qty:2,unit:'each'},{name:'Spinach',qty:50,unit:'g'},{name:'Olive oil',qty:1,unit:'tsp'}],instructions:'Wash spinach. Beat eggs. Sauté spinach in oil, add eggs and cook until set.'},{id:uid(),name:'Chicken rice bowl',servings:2,minutes:30,tags:'Dinner',equipment:['Skillet','Saucepan'],ingredients:[{name:'Chicken breast',qty:400,unit:'g'},{name:'Rice',qty:150,unit:'g'},{name:'Broccoli',qty:200,unit:'g'}],instructions:'Cook rice. Cook chicken to 165°F / 74°C. Steam broccoli and serve together.'}];s.plan[today()+' Breakfast']={id:s.recipes[0].id,servings:1};s.plan[today()+' Dinner']={id:s.recipes[1].id,servings:2,multiplier:1};return s}

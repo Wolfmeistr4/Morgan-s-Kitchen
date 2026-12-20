@@ -6,6 +6,8 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  state=blank();state.inventory=[{id:'a',name:'chicken',qty:2,unit:'lb',expiry:''},{id:'b',name:'rice',qty:2,unit:'cup',expiry:''}]
  write=async()=>{};render=()=>{}
  discoveryKind='meal';$('aiText').value='chicken';$('onlyHave').checked=true;$('aiTaste').checked=false
+ assert(!publishedMatch('ginger beer','gin'))
+ assert(publishedMatch('gin and tonic','gin'))
  assert.equal(sourceMode(),'Prefer published recipes')
  assert(aiPanel().includes('Published recipes only'))
  const base={name:'Published chicken rice',recipeIngredient:['1 lb chicken','1 cup rice'],recipeInstructions:['Cook until done.'],recipeYield:'2 servings',totalTime:'PT25M',recipeCategory:'Dinner',tool:[]}
@@ -32,12 +34,14 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  localStorage.setItem('mk-recipe-source','Published recipes only');$('aiText').value='chicken';await sendAI()
  assert.equal(ai,2);assert(!discovered);assert($('aiReply').textContent.includes('No suitable published recipe'))
  localStorage.setItem('mk-recipe-source','AI-generated only');const before=web;$('aiText').value='chicken';await sendAI();assert.equal(web,before);assert.equal(ai,3)
- assert.throws(()=>parsePublished('meal',{...base,recipeIngredient:['chicken as needed']},'https://www.budgetbytes.com/example'),/review/)
+ assert.equal(parsePublished('meal',{...base,name:'Other meal',recipeIngredient:['parsley as needed']},'https://www.budgetbytes.com/example').draft.ingredients[0].qty,null)
  assert.throws(()=>parsePublished('meal',{...base,recipeYield:'2–4'},'https://www.budgetbytes.com/example'),/review/)
  const cocktail=parsePublished('cocktail',{name:'Example sour',recipeIngredient:['1 1/2 ounces tequila','1/2 ounce lime juice','2 dashes bitters','Garnish: lime'],recipeInstructions:['Shake with ice.'],recipeYield:'1 cocktail'},'https://www.liquor.com/example')
  assert.equal(cocktail.draft.items[0].qty,45);assert.equal(cocktail.draft.items[2].unit,'dash');assert.equal(cocktail.draft.garnish,'lime')
  assert(!validSource({kind:'web',label:'bad',url:'javascript:alert(1)'}))
  assert.equal(sourceText({}),'Source not recorded')
+ const example=parsePublished('cocktail',{name:'Example gimlet',recipeIngredient:['2 ounces (60 ml) gin','1/2 ounce lime juice','For the garnish: lime wheel','Ice, for serving'],recipeInstructions:['Shake.'],recipeYield:'1 drink'},'https://www.acouplecooks.com/example/').draft
+ assert.equal(example.items.length,2);assert.equal(example.items[0].name,'gin');assert.equal(example.garnish,'lime wheel')
  const seasoned=parsePublished('meal',{...base,name:'Seasoned rice',recipeIngredient:['1 cup rice','Kosher salt']},'https://new-publisher.org/seasoned')
  assert.equal(seasoned.draft.ingredients[1].qty,null)
  assert.equal(ideaGaps('meal',seasoned.draft)[0].name,'Kosher salt')
@@ -47,5 +51,20 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  const unchanged=JSON.stringify(draftForm),button={}
  await readRecipe(button)
  assert.equal(JSON.stringify(draftForm),unchanged);assert.equal(button.disabled,false);assert($('importMsg').textContent.includes('pasting'))
+ state=blank();recentIdeas=[];localStorage.setItem('mk-recipe-source','Prefer published recipes')
+ for(const term of ['beef','shrimp','pork','mushrooms'])assert(publishedLinks('meal',term).length>=2)
+ globalThis.prompt=()=> 'shrimp'
+ globalThis.confirm=()=>false
+ $('onlyHave').checked=false;$('aiText').value='Surprise me'
+ const sent=[]
+ fetch=async(url,req)=>{
+  sent.push(url)
+  if(url.includes('/search?')){assert.equal(req.body,'shrimp');return {ok:true,json:async()=>({hits:[{title:'Shrimp pasta',url:'https://www.budgetbytes.com/shrimp/'}],unavailable:[]})}}
+  assert(url.endsWith('/import'))
+  return {ok:true,json:async()=>({...base,name:'Shrimp pasta',totalTime:'',recipeIngredient:['1 lb shrimp','Parsley as needed']})}
+ }
+ await sendAI();assert.equal(discovered.draft.source.kind,'web');assert.equal(discovered.draft.minutes,0)
+ assert.equal(sent.length,4);assert(sent.slice(1).every(u=>u.endsWith('/import')))
+ $('aiText').value='Surprise me';await sendAI();assert(!discovered);assert(!sent.some(u=>u.includes('/ai/')))
  console.log('Published-first, bounded verification, dynamic leads, source modes, zero-credit success, fallback, quantities, safe source link, privacy and backup passed')
 })()`,ctx)

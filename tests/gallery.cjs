@@ -37,6 +37,7 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
   assert.equal(call.options.credentials,'omit')
   assert.equal(el.choices.length,1)
  }
+ showChoices(el,"page",[{...pics[2],kind:"source",license:""}],true);assert.equal(el.choices.length,1);discardReference(button)
  const publisher={...pics[4],credit:'Liquor.com · Test Photographer',license:'',link:'https://www.liquor.com/recipes/gimlet/'}
  const bad={...publisher,link:'https://evil.example/recipes/gimlet/'}
  showChoices(el,'Gimlet',[bad,publisher,pics[1]])
@@ -45,5 +46,19 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  acceptReference(button,0);assert.equal(discovered.draft.photo.link,publisher.link)
  globalThis.prompt=()=>null
  const count=calls.length;await findReferencePhoto(button);assert.equal(calls.length,count)
+ globalThis.Image=class {
+  set src(data){this.naturalWidth=[100,960,300][Number(data.slice(-1))];this.naturalHeight=700}
+  async decode(){if(this.naturalWidth===300)throw Error('invalid image')}
+ }
+ const ranked=await rankReferencePhotos(pics.slice(0,3))
+ assert.equal(ranked.length,2);assert.equal(ranked[0],pics[1])
+ const copy=creditedPaste('https://www.allrecipes.com/recipe/123/chicken/?utm_source=test#card')
+ assert.equal(copy.kind,'pasted');assert.equal(copy.url,'https://www.allrecipes.com/recipe/123/chicken/')
+ assert(sourceHTML({source:copy}).includes('User-provided copy'))
+ let target
+ globalThis.window={open:(url,mode,flags)=>{target=url;assert(flags.includes('noreferrer'))}}
+ searchAllrecipes();assert(!target)
+ globalThis.prompt=()=> 'salt & pepper'
+ searchAllrecipes();assert.equal(target,'https://www.allrecipes.com/search?q=salt%20%26%20pepper')
  console.log('Meal, bar and discovery photo selection, duplicate filtering, cancellation, source-specific consent and request routing passed')
 })()`,ctx)
