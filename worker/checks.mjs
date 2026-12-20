@@ -422,7 +422,7 @@ async function searchPhotos(query,signal,alternate,photos,limit,add,page){
 
 }
 
-const publishers={meal:['www.budgetbytes.com','www.loveandlemons.com','www.acouplecooks.com','www.spendwithpennies.com'],cocktail:['www.acouplecooks.com','www.moodymixologist.com','www.gastronomblog.com']}
+const publishers={extra:['brianlagerstrom.com','tastesbetterfromscratch.com','www.skinnytaste.com'],drinks:['www.cocktailcontessa.com','www.thecocktailproject.com'],meal:['www.budgetbytes.com','www.loveandlemons.com','www.acouplecooks.com','www.spendwithpennies.com'],cocktail:['www.acouplecooks.com','www.moodymixologist.com','www.gastronomblog.com']}
 async function searchPublishers(kind,phrase){
  const hosts=publishers[kind],signal=AbortSignal.timeout(5500)
  const answers=await Promise.allSettled(hosts.map(async host=>{
@@ -466,6 +466,15 @@ async function recipes(kind,phrase){
 }
 const signal=()=>AbortSignal.timeout(10000)
 const cases=new Map([
+ ['/brian',async()=>{
+ const r=await fetch('https://brianlagerstrom.com/wp-json/wp/v2/search?search=chicken&per_page=6',{redirect:'manual'})
+ const rows=r.ok?await r.json():[]
+ return rows.map(x=>[x.subtype,new URL(x.url).pathname])}],
+ ['/pages',async()=>Promise.all(['https://brianlagerstrom.com/recipes/chicken-piccata/','https://www.allrecipes.com/recipe/223042/chicken-parmesan/','https://www.allrecipes.com/search?q=chicken'].map(async address=>{
+ try{const {html}=await load(new URL(address));return [html.includes('/recipe/'),extract(html).recipeIngredient.length]}catch{return null}
+ }))],
+ ['/extra',()=>recipes('extra','chicken')],
+ ['/drinks',()=>recipes('drinks','gin')],
  ['/meal',()=>recipes('meal','chicken')],
  ['/cocktail',()=>recipes('cocktail','gin')],
  ['/openverse',async()=>({photos:(await openversePhotos('Aviation cocktail',2,signal(),[],1)).length})],
@@ -479,7 +488,7 @@ const recent=new Map()
 export default {async fetch(request){
  const {pathname,search}=new URL(request.url)
  if(request.method!=='GET'||search||(!cases.has(pathname)&&pathname!=='/'))return new Response(null,{status:404})
- if(pathname==='/')return Response.json({preview:'kitchen-search-04',checks:[...cases.keys()]})
+ if(pathname==='/')return Response.json({preview:'kitchen-search-05',checks:[...cases.keys()]})
  let entry=recent.get(pathname)
  if(!entry||Date.now()-entry.time>900000){
   const trace=[]
