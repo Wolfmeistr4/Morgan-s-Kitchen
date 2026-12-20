@@ -10,6 +10,9 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  r.photo={kind:'reference',data:'data:image/png;base64,iVBORw0KGgo',credit:'Example artist',license:'CC BY 4.0',link:'https://commons.wikimedia.org/wiki/File:Example.png',licenseLink:'https://creativecommons.org/licenses/by/4.0/'}
  const html=recipeCard(r)
  assert(html.includes('data-action="cook:'+id+'"'))
+ assert(html.startsWith('<article class="panel book" data-action="cook:'+id+'"'))
+ assert.equal((ratingPicker(r).match(/of 5 stars/g)||[]).length,5)
+ assert(!ratingPicker(r).includes('<select'))
  assert(html.includes(r.name));assert(html.includes(r.photo.data));assert(html.includes('15 min'))
  assert(html.includes('breakfast, quick, easy'));assert(!html.includes('Breakfast, quick, easy'))
  for(const x of ['Example source','Example artist','CC BY','figcaption','Cook / scale','Ingredients and instructions','editR:','delR:','Rating for'])assert(!html.includes(x),x)

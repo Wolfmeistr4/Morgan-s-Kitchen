@@ -75,7 +75,24 @@ function starsFor(r){
  return score?'★ '+score+'/5':'Unrated'
 }
 function ratingPicker(r,immediate=false){
- return `<label class="ratingPicker">Rating<select ${immediate?'data-recipe="'+esc(r.id)+'" onchange="rateRecipe(this)"':'name="rating"'} aria-label="Rating for ${esc(r.name||'this recipe')}"><option value="">${r.rating?'Clear rating':'Unrated'}</option>${[1,2,3,4,5].map(n=>'<option value="'+n+'" '+(n===r.rating?'selected':'')+'>'+n+' '+'★'.repeat(n)+'</option>').join('')}</select></label>`
+ const score=mealScore(r)
+ return `<div class="ratingPicker" role="group" aria-label="Rating for ${esc(r.name||'this recipe')}"><input type="hidden" ${immediate?'data-recipe="'+esc(r.id)+'"':'name="rating"'} value="${score||''}">${[1,2,3,4,5].map(n=>`<button type="button" aria-label="${n} of 5 stars" aria-pressed="${score===n}" onclick="chooseStar(this,${n})">${n<=score?'★':'☆'}</button>`).join('')}<button type="button" class="secondary" onclick="chooseStar(this,'')" ${score?'':'hidden'}>Clear</button></div>`
+}
+function paintStars(input){
+ const buttons=input.parentElement.querySelectorAll('button')
+ buttons.forEach((btn,j)=>{
+  if(j===5){btn.hidden=!input.value;return}
+  btn.textContent=j<Number(input.value)?'★':'☆'
+  btn.setAttribute('aria-pressed',String(j+1===Number(input.value)))
+ })
+}
+async function chooseStar(btn,value){
+ const input=btn.parentElement.querySelector('input')
+ if(busy||input.disabled)return
+ input.value=value
+ paintStars(input)
+ if(input.dataset.recipe)await rateRecipe(input)
+ else input.form.dataset.dirty='1'
 }
 async function rateRecipe(el){
  const id=el.dataset.recipe,r=recipe(id)
@@ -88,7 +105,7 @@ async function rateRecipe(el){
  el.disabled=false
  const updated=recipe(id)
  el.value=updated.rating||''
- el.options[0].textContent=updated.rating?'Clear rating':'Unrated'
+ paintStars(el)
  status.textContent=saved?(value?'Rating saved':'Rating cleared'):'Rating not saved'
  if(saved&&editRecipe===id&&$('recipe')?.elements?.rating)$('recipe').elements.rating.value=value
 }
@@ -243,8 +260,8 @@ let version=(await r.text()).match(/Version ([0-9.]+)/)?.[1]
 if(!r.ok||!version)throw Error()
 let reg=await navigator.serviceWorker?.getRegistration()
 if(reg)await reg.update()
-msg.textContent='Installed 1.4.8 · Published '+version
-if(version!=='1.4.8'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
+msg.textContent='Installed 1.4.9 · Published '+version
+if(version!=='1.4.9'&&confirm('Server shows version '+version+'. Load it now?'))location.assign(u)
 }catch{msg.textContent='Could not check the server. Try again online.'}
 }
 
@@ -516,6 +533,7 @@ async function findReferencePhoto(btn){
   const result=await response.json()
   if(!el.isConnected||rev!==el.photoRev)return
   showChoices(el,phrase,Array.isArray(result.photos)?result.photos:[result.photo])
+  if(Array.isArray(result.notices))status.textContent+=' '+result.notices.join(' ')
  }catch(e){if(el.isConnected&&rev===el.photoRev)status.textContent=e.message||'Reference photo unavailable.'}
  finally{if(rev===el.photoRev)el.photoBusy=false;btn.disabled=false}
 }
@@ -722,7 +740,7 @@ async function readRecipe(button){
  let time=String(r.totalTime||'').match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/i)
  let el=f.elements
  el.namedItem("name").value=String(r.name||'')
- if(el.rating)el.rating.value=''
+ if(el.rating){el.rating.value='';paintStars(el.rating)}
  el.servings.value=/\d\s*(?:to|[-–—])\s*\d/i.test(String(r.recipeYield))?'':String(r.recipeYield||'').match(/\d+/)?.[0]||''
  el.minutes.value=time?60*Number(time[1]||0)+Number(time[2]||0):''
  el.tags.value=String(r.recipeCategory||'')
@@ -1882,7 +1900,7 @@ if(screen==='Meal Planner')h=calendar();
 if(screen==='Shopping List'){h=shopPage(`<p>Missing ingredients for ${week} – ${offset(week,6)}, plus manual items. Enter actual quantities purchased.</p>${form('manual',`<div class="grid">${field('name','Item','','text','required')}<label class="mkCheck"><input type="checkbox" name="shoppingOnly"> Shopping only · skip inventory</label><div class="amountFields">${field('qty','Quantity',1,'number','required min="0.001" step="any"')}<div><label>Unit</label><select aria-label="Unit" name="unit">${unitChoices()}</select></div></div><span class="stapleNote" hidden>Buy as needed · no quantity</span></div>`,'Add item')}${sortedList().map(i=>`${i.heading}<div class="panel"><b>${esc(i.name)}</b> <span class="pill" data-badge="${esc(cartKey(i))}" hidden>Previously checked · not stocked</span>${i.shoppingOnly?`<p>Shopping only · ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:(i.bottle||stocked(i.name))?`<form class="purchase" data-id="${esc(i.id)}"><button>Mark purchased</button></form>`:`<p>Needed: ${quantity(i.qty,i.unit)}</p><form class="purchase" data-id="${esc(i.id)}"><div class="grid">${field('actual','Purchased quantity',i.qty,'number','required min="0.001" step="any"')}${field('expiry','Expiration (optional)','','date')}</div><button>Confirm purchase & restock</button></form>`}${!i.id.startsWith('auto:')?btn('Remove manual item','delM:'+i.id):''}</div>`).join('')||'<div class="panel">Nothing to buy.</div>'}`)}
 if(screen==='Meal History'){h=`<h1>Meal History</h1>${leftovers()}${state.history.slice().reverse().map(i=>`<div class="panel"><b>${esc(i.name)}</b><p>${esc(i.date)} · ${i.servings} servings</p><p>${esc(i.notes)}</p></div>`).join('')||'<p>No meals recorded yet.</p>'}`}
 if(screen==='Ask Morgan'){const learned=learningEnabled()?learnedProfile('meal'):[];let ranked=state.recipes.map(r=>{let miss=missing([{recipe:r,servings:r.servings}]),rating=mealScore(r)||3,tools=specialty(r);return {r,miss,rating,tools,score:100-20*miss.length+rating*4-r.minutes/10+learnedFit('meal',r,learned)}}).sort((a,b)=>b.score-a.score);h=`<h1>Ask Morgan</h1>${aiPanel()}${ideaPanel()}${tasteSettings()}${leftovers()}<div class="switch">${btn('All ideas','allideas',readyOnly?'secondary':'')}${btn('What can I make right now?','ready',readyOnly?'':'secondary')}</div><p>Full-recipe recommendations based on ingredients, ratings and time. Equipment notes come from your saved recipes.</p>${ranked.filter(x=>!readyOnly||!x.miss.length).map(({r,miss,rating,tools})=>`<div class="panel">${photoFigure(r)}<h2>${esc(r.name)}</h2>${sourceHTML(r)}<p>${r.minutes} min · rating ${rating.toFixed(1)} (3 if unrated)</p><p>${miss.length?'Missing: '+miss.map(i=>esc(i.name)+' '+quantity(i.qty,i.unit)).join(', '):'All ingredients available'}</p>${tools.length?`<p class="special"><strong>Special equipment</strong> ${esc(tools.join(" · "))}</p>`:''}${btn('Cook','cook:'+r.id,'')}</div>`).join('')||'<p>No matches. Check saved recipes, ingredients.</p>'}`}
-if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${tasteSettings()}${learningSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.4.8</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your kitchen data, recipe photos, taste profile and feedback. Keep the file private. Sharing choices and credentials stay on this device.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').classList.toggle('settingsPage',screen==='Settings');$('main').innerHTML=h;if(screen==='My Recipes'){initPhotoEditor('recipePhotoEditor',recipe(editRecipe)?.photo);$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1'}if(screen==='Ask Morgan'&&discovered)initPhotoEditor('ideaPhotoEditor',discovered.draft.photo);if(screen==='Shopping List')refreshCart();
+if(screen==='Settings'){h=`<h1>Settings</h1>${aiSettings()}${tasteSettings()}${learningSettings()}${importerSettings()}<section class="panel"><label>Appearance <select onchange="theme(this.value)">${opts(['Light','Dark'],document.documentElement?.dataset.mode||'Light')}</select></label><p id="versionStatus">Installed 1.4.9</p>${btn('Check for updates','check')}</section><div class="panel"><h2>Backup and restore</h2><p>Export regularly. Browser data may be cleared by the operating system. Backups contain your kitchen data, recipe photos, taste profile and feedback. Keep the file private. Sharing choices and credentials stay on this device.</p>${btn('Export JSON','export','')}<label>Restore backup (replaces all current data)</label><input type="file" id="restore" accept=".json,application/json"></div><div class="panel"><h2>Sample data</h2>${btn('Load sample data (replace all)','sample')} ${btn('Clear all data','clear','danger')}</div>`} $('main').classList.toggle('settingsPage',screen==='Settings');$('main').innerHTML=h;if(screen==='My Recipes'){initPhotoEditor('recipePhotoEditor',recipe(editRecipe)?.photo);$('recipe').oninput=e=>e.currentTarget.dataset.dirty='1'}if(screen==='Ask Morgan'&&discovered)initPhotoEditor('ideaPhotoEditor',discovered.draft.photo);if(screen==='Shopping List')refreshCart();
 if(screen==='Settings')controlAI('status')
 bindGroups()
 for(let f of document.querySelectorAll('form#ingredient,form#manual')){
@@ -1890,7 +1908,7 @@ for(let f of document.querySelectorAll('form#ingredient,form#manual')){
 }
 }
 function recipeCard(r){
- return `<article class="panel book" data-match="${esc(norm([r.name,r.tags,...r.ingredients.map(i=>i.name)].join(' ')))}">${photoFigure(r,'',false)}<h2><button type="button" class="recipeTitle" data-action="cook:${esc(r.id)}">${esc(r.name)}</button></h2><p>${r.minutes} min · ${r.servings} serving${r.servings===1?'':'s'} · <span class="currentRating">${starsFor(r)}</span></p></article>`
+ return `<article class="panel book" data-action="cook:${esc(r.id)}" data-match="${esc(norm([r.name,r.tags,...r.ingredients.map(i=>i.name)].join(' ')))}">${photoFigure(r,'',false)}<h2><button type="button" class="recipeTitle" data-action="cook:${esc(r.id)}">${esc(r.name)}</button></h2><p>${r.minutes} min · ${r.servings} serving${r.servings===1?'':'s'} · <span class="currentRating">${starsFor(r)}</span></p></article>`
 }
 function cookingHeader(r){
  return `<div class="row cookingActions">${btn('Back to recipes','go:My Recipes')}${btn('Edit','editR:'+r.id)}${btn('Remove','delR:'+r.id,'danger')}</div><h1>${esc(r.name)}</h1><section class="panel cookingOverview">${photoFigure(r)}${sourceHTML(r)}${r.tags?`<p class="recipeTags"><small>${esc(r.tags)}</small></p>`:''}<p>${r.minutes} min · ${r.servings} serving${r.servings===1?'':'s'}</p><div class="ratingBox">${ratingPicker(r,true)}<small>Rate or update this recipe without recording a meal or changing inventory.</small><small class="ratingStatus" role="status"></small></div></section>`

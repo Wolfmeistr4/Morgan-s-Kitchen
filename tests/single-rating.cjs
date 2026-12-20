@@ -20,10 +20,10 @@ vm.runInNewContext(fs.readFileSync('app.js','utf8').split('(async()=>{try{db=')[
  assert(valid(backupState()))
  const snapshot=()=>JSON.stringify([state.inventory,state.history,state.plan,state.manual,state.feedback])
  const initial=snapshot(),box={'.ratingStatus':{},querySelector(k){return this[k]}}
- const el={value:'1',dataset:{recipe:id},options:[{}],closest:()=>box}
+ const el={value:'1',dataset:{recipe:id},parentElement:{querySelectorAll:()=>[]},closest:()=>box}
  await rateRecipe(el)
  assert.equal(snapshot(),initial);assert.equal(mealScore(recipe(id)),1)
- assert(ratingPicker(recipe(id),true).includes('value="1" selected'))
+ assert(ratingPicker(recipe(id),true).includes('aria-pressed="true"'))
  assert.equal(localIdeas('spinach').find(x=>x.name===r.name).rating,1)
  assert(discoveryPayload('meal','spinach',null,false).ratings.some(x=>x[0]===r.name&&x[1]===1))
  assert(learnedProfile('meal').some(x=>x.label==='Spinach'&&x.score<0))

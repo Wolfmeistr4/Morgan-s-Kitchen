@@ -256,3 +256,4 @@ body:has(.timerDeck) #clocks:has(.row:nth-child(3)){display:block}
 .cookingActions{margin-bottom:16px}
 .cookingOverview .recipePhoto{max-width:560px}
 .cookingOverview .ratingStatus{display:block}
+.book{cursor:pointer}.ratingPicker{gap:0}.ratingPicker button{margin:0;min-width:44px;min-height:48px}.ratingPicker button:not(.secondary){background:transparent;color:#a56809;font-size:34px;padding:0 3px}.ratingPicker .secondary{margin-left:6px}[data-mode=Dark] .ratingPicker button:not(.secondary){color:#ffcc71}

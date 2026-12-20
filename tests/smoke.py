@@ -92,7 +92,7 @@ with sync_playwright() as p:
     assert t.locator('.cookingOverview figcaption').is_visible()
     assert t.get_by_role('button',name='Edit',exact=True).is_visible()
     assert t.get_by_role('button',name='Remove',exact=True).is_visible()
-    t.locator('.ratingBox select').select_option('5')
+    t.get_by_role('button',name='5 of 5 stars').click()
     t.get_by_text('Rating saved',exact=True).wait_for()
     assert t.evaluate('JSON.stringify(state.inventory)')==before
     tap('Back to recipes')

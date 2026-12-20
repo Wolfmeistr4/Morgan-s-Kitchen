@@ -40,3 +40,7 @@ mode='normal';calls=[];list=await photos('Aviation cocktail','commons');assert(!
 calls=[];list=await photos('Aviation cocktail','all','meal');assert(!calls.some(u=>u.includes('liquor.com')))
 calls=[];list=await photos('Aviation','liquor');assert.equal(list.length,1)
 console.log('Liquor.com first, verified recipe name, publisher credit, no license claim, provider choice, private request and fallback passed')
+global.fetch=async url=>url===page?new Response('<h1>Aviation</h1><meta content="'+cdn+'" property="og:image">',{headers:{'Content-Type':'text/html'}}):image(7)
+assert.equal((await photos('Aviation','liquor'))[0].link,page)
+global.fetch=async()=>new Response(null,{status:429})
+assert((await (await req('Aviation','openverse')).json()).notices[0].includes('rate-limited'))
