@@ -348,37 +348,37 @@ function photoVersions(recipe,html,url){
  }
  return [...candidates.values()].sort((a,b)=>a.score-b.score).slice(0,3).map(x=>x.u)
 }
-async function couplePhoto(query,signal){
+async function publisherPhoto(query,signal,meal=false){
  const slug=cocktailSlug(query)
  if(!slug||slug.length>80)return null
- const host='www.acouplecooks.com'
+ const host=meal?'brianlagerstrom.com':'www.acouplecooks.com'
  const key=value=>cocktailSlug(value).replace(/^how-to-make-a-/,'').replace(/^(?:classic|best|the-best)-/,'').replace(/^gin-gimlet$/,'gimlet')
- for(const suffix of (key(slug)==='gimlet'?['gin-gimlet-cocktail']:[slug,slug+'-cocktail'])){
+ for(const suffix of (meal?['recipes/'+slug]:key(slug)==='gimlet'?['gin-gimlet-cocktail']:[slug,slug+'-cocktail'])){
   if(signal.aborted)break
   try{
-   const {html,url}=await load(new URL('https://'+host+'/'+suffix+'/'),{signal,hostCheck:u=>u.hostname===host&&/^\/[a-z0-9-]+\/?$/.test(u.pathname)})
+   const {html,url}=await load(new URL('https://'+host+'/'+suffix+'/'),{signal,hostCheck:u=>u.hostname===host&&(meal?/^\/recipes\/[a-z0-9-]+\/?$/:/^\/[a-z0-9-]+\/?$/).test(u.pathname)})
    const recipe=readPage(html)
    if(key(recipe.name)!==key(query))continue
    for(const u of photoVersions(recipe,html,url)){
     try{
      const data=await imageData(u,{signal})
-     return {kind:'reference',data,credit:'A Couple Cooks',license:'',link:url.href,licenseLink:''}
+     return {kind:'reference',data,credit:meal?'Brian Lagerstrom':'A Couple Cooks',license:'',link:url.href,licenseLink:''}
     }catch{}
    }
   }catch{}
  }
  return null
 }
-async function referencePhotos(query,limit,source,cocktail=false,notices=[],page=1){
+async function referencePhotos(query,limit,source,cocktail=false,notices=[],page=1,meal=false){
  let publisher=source==='liquor'?await liquorPhoto(query,AbortSignal.timeout(4000)):null
  if(page===1&&!publisher&&source==='liquor')notices.push('Liquor.com could not supply a matching photo.')
  if(source==='liquor')return publisher?[publisher]:[]
 
  const signal=AbortSignal.timeout(9000)
  if(source==='commons')return commonsPhotos(query,limit,signal,page)
- const alternate=page===1&&source==='all'&&cocktail&&!publisher?couplePhoto(query,signal):Promise.resolve(null)
+ const alternate=page===1&&source==='all'&&(cocktail||meal)?publisherPhoto(query,signal,meal):Promise.resolve(null)
  if(source==='couple'){
-  const photo=await couplePhoto(query,signal)
+  const photo=await publisherPhoto(query,signal)
   return photo?[photo]:[]
  }
  const openverse=()=>openversePhotos(query,limit,signal,notices,page).catch(e=>{
@@ -454,10 +454,11 @@ async function searchPublishers(kind,phrase){
   return rows.slice(0,6).flatMap(row=>{
    try{
     const page=allowed(row.link),title=recipeText(row.title.rendered).slice(0,160)
+    if(/(?:^|[-/])(?:gifts?|gift-guide|kitchen-gear|equipment|roundup)(?:[-/]|$)/.test(page.pathname))return []
     if(host==='brianlagerstrom.com'&&!/^\/recipes\/[a-z0-9-]+\/?$/i.test(page.pathname))return []
     return page.hostname===host&&page.pathname!=='/'&&title?[{title,url:page.href}]:[]
    }catch{return []}
-  })
+  }).sort((a,b)=>Number(b.title.toLowerCase().includes(phrase.toLowerCase()))-Number(a.title.toLowerCase().includes(phrase.toLowerCase())))
  }))
  const hits=[],unavailable=[]
  answers.forEach((a,i)=>{if(a.status==='rejected')unavailable.push(hosts[i])})
@@ -488,6 +489,7 @@ async function recipes(kind,phrase){
 }
 const signal=()=>AbortSignal.timeout(10000)
 const cases=new Map([
+ ['/piccata',async()=>({credit:(await referencePhotos('Chicken Piccata',1,'all',false,[],1,true))[0]?.credit||null})],
  ['/brian',async()=>{
  const {hits}=await searchPublishers('meal','chicken')
  return Promise.all(hits.filter(h=>new URL(h.url).hostname==='brianlagerstrom.com').slice(0,3).map(async h=>{
@@ -507,7 +509,7 @@ const recent=new Map()
 export default {async fetch(request){
  const {pathname,search}=new URL(request.url)
  if(request.method!=='GET'||search||(!cases.has(pathname)&&pathname!=='/'))return new Response(null,{status:404})
- if(pathname==='/')return Response.json({preview:'kitchen-search-06',checks:[...cases.keys()]})
+ if(pathname==='/')return Response.json({preview:'kitchen-search-07',checks:[...cases.keys()]})
  let entry=recent.get(pathname)
  if(!entry||Date.now()-entry.time>900000){
   const trace=[]
