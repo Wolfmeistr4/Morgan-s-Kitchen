@@ -178,3 +178,27 @@ body:has(.timerDeck) #clocks:has(.row:nth-child(3)){display:block}
 [data-mode=Dark] #mixError{color:#ffb899}
 @media(max-width:530px){#mixEditor .pourLine{grid-template-columns:1fr 1fr 44px;border-top:1px solid #80998266;padding:8px 0}#mixEditor .pourLine label:first-child{grid-column:1/-1}}
 #aiEnable[aria-pressed=true],#aiDisable[aria-pressed=true]{background:#195a46;color:white;box-shadow:0 0 0 2px #96cdb1;opacity:1;font-weight:700}
+
+/* Discovery and personal preferences */
+.mkModes{display:flex;gap:6px;flex-wrap:wrap;background:#819e891c;border-radius:15px;padding:6px}
+.mkModes button{background:transparent;color:inherit;flex:1 1 110px;font-weight:600}
+.mkModes button[aria-pressed=true]{background:#225941;color:white;box-shadow:0 2px 6px #0001}
+#aiText{width:100%;min-height:90px}
+.mkCheck{display:flex;align-items:center;gap:10px;min-height:44px}
+.mkCheck input[type=checkbox]{width:21px;height:21px;min-height:21px;accent-color:#297153;flex:none}
+.tasteGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:12px}
+#tasteEditor label:not(.mkCheck){display:block;font-size:.95rem}
+#tasteEditor input:not([type=checkbox]){display:block;width:100%;margin:5px 0 10px}
+#tasteEditor h3,.newIdea h3{font-family:Georgia,serif;font-weight:500;font-size:1.45rem}
+.newIdea{white-space:normal;border-top:1px solid #8a9e9170;margin-top:18px;padding-top:18px}
+.newIdea small{font-weight:700;letter-spacing:.12em}
+.newIdea h3{margin:8px 0;font-size:1.7rem}
+.newIdea li{line-height:1.5;margin:5px 0}
+.newIdea ol li{padding:5px}
+.newIdea ol li::marker{font-weight:bold}
+.newIdea strong{display:block;background:#92b59829;padding:12px;border-radius:12px}
+
+/* Discovery feedback: no extra dialog or paid call. */
+.ideaActions { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; }
+.ideaActions button { min-height:44px; white-space:normal; }
+@media(max-width:480px){.ideaActions button { flex:1 1 135px; }}
