@@ -26,6 +26,7 @@ jobs:
           python - <<'PY'
           from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
           from threading import Thread
+          import json
           from playwright.sync_api import sync_playwright
           server=ThreadingHTTPServer(('127.0.0.1',0),SimpleHTTPRequestHandler)
           Thread(target=server.serve_forever,daemon=True).start()
@@ -50,6 +51,11 @@ jobs:
                           page.get_by_text('Spinach omelet',exact=False).first.wait_for()
                           page.locator('nav [data-action="go:Settings"]').click()
                           page.locator('[data-action="export"]').wait_for()
+                      with page.expect_download() as download:
+                          page.locator('[data-action="export"]').click()
+                      saved=json.loads(download.value.path().read_text(encoding='utf8'))
+                      if not any(row.get('name')=='Spinach omelet' for row in saved['recipes']):
+                          raise ValueError('Sample recipe missing from export')
                       print('PASS',name)
                   except Exception as exc:
                       print('FAIL',name,str(exc)[:500])
