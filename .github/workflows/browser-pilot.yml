@@ -1,0 +1,61 @@
+name: Kitchen browser pilot
+'on':
+  push:
+    branches: ['ci/browser-pilot-151']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: '07adbe6f06726c3019efa041c03d85cfb1fa1ea8'
+      - name: Install test browsers
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pip install --no-cache-dir playwright==1.52.0
+          python -m playwright install --with-deps chromium firefox webkit
+      - name: Test sample kitchen in three fresh browsers
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          python - <<'PY'
+          from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+          from threading import Thread
+          from playwright.sync_api import sync_playwright
+          server=ThreadingHTTPServer(('127.0.0.1',0),SimpleHTTPRequestHandler)
+          Thread(target=server.serve_forever,daemon=True).start()
+          origin='http://127.0.0.1:'+str(server.server_port)
+          failures=[]
+          with sync_playwright() as pw:
+              for name in ('chromium','firefox','webkit'):
+                  browser=None
+                  try:
+                      browser=getattr(pw,name).launch()
+                      page=browser.new_page(viewport={'width':820,'height':1080},service_workers='block')
+                      page.set_default_timeout(12000)
+                      page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
+                      page.on('dialog',lambda d:d.accept() if d.type=='confirm' else d.dismiss())
+                      page.goto(origin)
+                      page.get_by_text('Version 1.5.1',exact=True).wait_for()
+                      page.locator('[data-action="sample"]').click()
+                      page.locator('[data-action="sample"]').wait_for(state='hidden')
+                      for i in range(2):
+                          if i: page.reload()
+                          page.locator('nav [data-action="go:My Recipes"]').click()
+                          page.get_by_text('Spinach omelet',exact=False).first.wait_for()
+                          page.locator('nav [data-action="go:Settings"]').click()
+                          page.locator('[data-action="export"]').wait_for()
+                      print('PASS',name)
+                  except Exception as exc:
+                      print('FAIL',name,str(exc)[:500])
+                      failures.append(name)
+                  finally:
+                      if browser: browser.close()
+          server.shutdown()
+          if failures: raise SystemExit('Failed browsers: '+', '.join(failures))
+          PY
